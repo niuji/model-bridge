@@ -2,7 +2,9 @@
   <div class="logs">
     <div class="page-header">
       <div>
-        <h1 class="page-title serif">日志</h1>
+        <ModelTypeTabs>
+          <h1 class="page-title serif">日志</h1>
+        </ModelTypeTabs>
         <p class="page-subtitle mono">请求记录</p>
       </div>
       <div class="count-block">
@@ -79,6 +81,7 @@
 </template>
 
 <script setup lang="ts">
+import ModelTypeTabs from '../components/ModelTypeTabs.vue'
 import { proxyScopedPath, iconUrl } from '../api'
 import { ref, computed, onMounted, h } from 'vue'
 import { NDataTable, NPagination, NTooltip, NModal, NButton, NSpace } from 'naive-ui'
@@ -331,7 +334,7 @@ onMounted(init)
 /* ====== 模板层元素：scoped 正常生效 ====== */
 .logs { display: flex; flex-direction: column; gap: 18px; }
 
-.page-header { display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 16px; border-bottom: 1px solid var(--mb-divider); }
+.page-header { display: flex; flex-wrap: wrap; row-gap: 10px; justify-content: space-between; align-items: flex-end; }
 .page-title { font-size: 28px; font-weight: 600; color: var(--mb-text-1); margin: 0; letter-spacing: -0.02em; line-height: 1; }
 .page-subtitle { margin: 7px 0 0; color: var(--mb-text-3); font-size: 13px; }
 .count-block { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }

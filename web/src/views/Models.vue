@@ -3,7 +3,9 @@
     <header class="page-header">
       <div>
         <div class="page-eyebrow mono">CHANNEL OVERVIEW</div>
-        <h1 class="page-title serif">通道信息<span class="title-dot">.</span></h1>
+        <ModelTypeTabs>
+          <h1 class="page-title serif">通道信息<span class="title-dot">.</span></h1>
+        </ModelTypeTabs>
         <p class="page-subtitle">查看通道模型与最近 7 天的请求和 Token 用量。</p>
       </div>
       <n-button :loading="loading" class="refresh-button" @click="refresh">
@@ -77,6 +79,7 @@
 </template>
 
 <script setup lang="ts">
+import ModelTypeTabs from '../components/ModelTypeTabs.vue'
 import { computed, onMounted, ref } from 'vue'
 import { NAlert, NButton } from 'naive-ui'
 import ChannelUsage from '../components/ChannelUsage.vue'
@@ -148,7 +151,7 @@ onMounted(loadModels)
 
 <style scoped>
 .models-page { max-width: 1200px; margin: 0 auto; }
-.page-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 30px; }
+.page-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 30px; }
 .page-eyebrow { color: var(--mb-text-3); font-size: 10px; font-weight: 500; letter-spacing: 0.16em; margin-bottom: 8px; }
 .page-title { margin: 0; font-size: 30px; line-height: 1.25; font-weight: 600; letter-spacing: -0.04em; color: var(--mb-text-1); }
 .title-dot { color: var(--mb-primary); margin-left: 3px; }

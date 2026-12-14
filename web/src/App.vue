@@ -18,14 +18,6 @@
               </div>
               <span v-show="!collapsed" class="brand-text serif">Model Bridge</span>
             </div>
-            <nav class="proxy-switch" aria-label="代理类型">
-              <router-link to="/" :class="{ active: !systemOne }" :aria-current="!systemOne ? 'true' : undefined" title="LLM">
-                LLM
-              </router-link>
-              <router-link to="/system-one" :class="{ active: systemOne }" :aria-current="systemOne ? 'true' : undefined" title="SystemOne">
-                {{ collapsed ? 'S1' : 'SystemOne' }}
-              </router-link>
-            </nav>
             <n-menu
               :options="menuOptions"
               :value="currentRoute"
@@ -353,11 +345,6 @@ body {
 .sidebar.n-layout-sider--collapsed .sidebar-brand { justify-content: center; padding: 22px 15px; }
 .brand-icon { width: 34px; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; background: linear-gradient(135deg, #3B82F6, #06B6D4 50%, #22C55E); color: #FFFFFF; }
 .brand-text { font-size: 18px; font-weight: 600; color: var(--mb-text-1); letter-spacing: -0.01em; white-space: nowrap; transition: color 0.2s ease; }
-.proxy-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin: 12px 10px 0; padding: 3px; border: 1px solid var(--mb-border); border-radius: 8px; background: var(--mb-surface-inset); }
-.proxy-switch a { padding: 6px 3px; border-radius: 5px; color: var(--mb-text-2); text-align: center; text-decoration: none; white-space: nowrap; font-size: 12px; }
-.proxy-switch a.active { background: var(--mb-surface); color: var(--mb-text-1); font-weight: 600; }
-.proxy-switch a:hover { color: var(--mb-text-1); }
-.sidebar.n-layout-sider--collapsed .proxy-switch { grid-template-columns: 1fr; margin-inline: 8px; }
 .sidebar-menu { padding: 8px 8px 48px 8px; background: transparent !important; }
 .sidebar-menu .n-menu-item-content { font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 500; }
 .sidebar-footer { position: absolute; bottom: 0; left: 0; right: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 14px; border-top: 1px solid var(--mb-border); background: var(--mb-surface); transition: background-color 0.2s ease, border-color 0.2s ease; }

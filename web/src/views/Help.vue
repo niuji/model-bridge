@@ -1,7 +1,9 @@
 <template>
   <div class="help">
     <div class="page-header">
-      <h1 class="page-title serif">接入指南</h1>
+      <ModelTypeTabs>
+        <h1 class="page-title serif">接入指南</h1>
+      </ModelTypeTabs>
       <p class="page-subtitle mono">把你的 AI 工具指向 Model Bridge · 网关地址由服务端提供</p>
     </div>
 
@@ -151,6 +153,7 @@
 </template>
 
 <script setup lang="ts">
+import ModelTypeTabs from '../components/ModelTypeTabs.vue'
 import { ref, computed, onMounted } from 'vue'
 import { NButton, NModal, useMessage } from 'naive-ui'
 

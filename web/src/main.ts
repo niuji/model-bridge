@@ -19,7 +19,7 @@ const router = createRouter({
       ...route,
       path: `/system-one${route.path === '/' ? '' : route.path}`,
       props: { systemOne: true },
-      meta: { systemOne: true },
+      meta: { systemOne: true, llmPath: route.path },
     })),
   ],
 })

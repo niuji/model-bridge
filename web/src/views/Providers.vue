@@ -2,11 +2,12 @@
   <div class="providers">
     <header class="page-header">
       <div class="page-header-row">
-        <h1 class="page-title serif">供应商</h1>
+        <ModelTypeTabs>
+          <h1 class="page-title serif">供应商</h1>
+        </ModelTypeTabs>
         <span v-if="!loading" class="page-count mono">{{ pad2(providers.length) }} entries</span>
       </div>
       <p class="page-subtitle mono">管理 Provider 的接入凭据、通道与模型列表</p>
-      <div class="page-rule" />
     </header>
 
     <n-spin :show="loading">
@@ -166,7 +167,7 @@
             <span v-else class="card-icon-fallback serif" aria-hidden="true">{{ (editProvider?.name || '?').charAt(0) }}</span>
           </div>
           <span class="modal-header-name serif">{{ editProvider?.name }}</span>
-          <span class="modal-header-suffix mono">配置</span>
+          <span class="modal-header-suffix mono">{{ systemOne ? '决策模型' : '大模型' }}配置</span>
         </div>
       </template>
       <div v-if="editProvider" class="config-shell">
@@ -379,6 +380,7 @@
 </template>
 
 <script setup lang="ts">
+import ModelTypeTabs from '../components/ModelTypeTabs.vue'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { adminRequest, errorMessage, iconUrl } from '../api'
 import { NButton, NCheckbox, NForm, NFormItem, NInput, NModal, NSpace, NSpin, NSwitch, useMessage } from 'naive-ui'
@@ -1077,11 +1079,10 @@ onMounted(() => {
 
 /* ---- page masthead ---- */
 .page-header { margin-bottom: 26px; }
-.page-header-row { display: flex; align-items: baseline; gap: 14px; }
+.page-header-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .page-title { font-size: 30px; font-weight: 600; color: var(--mb-text-1); margin: 0; letter-spacing: -0.02em; line-height: 1; }
 .page-count { font-size: 11px; font-weight: 600; color: var(--mb-text-3); letter-spacing: 0.08em; padding: 3px 9px; border: 1px solid var(--mb-border); border-radius: 999px; background: var(--mb-surface-inset); transform: translateY(-2px); }
 .page-subtitle { margin: 8px 0 0; color: var(--mb-text-3); font-size: 13px; }
-.page-rule { margin-top: 16px; height: 1px; background: linear-gradient(90deg, var(--mb-border) 0%, transparent 96%); }
 
 /* ---- catalog grid ---- */
 .provider-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; align-items: stretch; }

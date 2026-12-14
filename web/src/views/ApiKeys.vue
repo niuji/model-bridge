@@ -1,7 +1,12 @@
 <template>
   <div class="api-keys">
     <div class="page-header">
-      <div><h1 class="page-title serif">API 密钥</h1><p class="page-subtitle mono">{{ systemOne ? 'System One' : 'LLM' }} 代理的访问令牌</p></div>
+      <div>
+        <ModelTypeTabs>
+          <h1 class="page-title serif">API 密钥</h1>
+        </ModelTypeTabs>
+        <p class="page-subtitle mono">{{ systemOne ? 'System One' : 'LLM' }} 代理的访问令牌</p>
+      </div>
       <n-button type="primary" @click="showCreate = true" class="create-btn">
         <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg></template>生成密钥
       </n-button>
@@ -9,7 +14,8 @@
     <div class="table-container">
       <n-data-table :columns="columns" :data="keys" :loading="loading" :bordered="false" size="small" class="keys-table" />
     </div>
-    <div v-if="!loading && keys.length === 0" class="empty-state"><p class="empty-text">暂无 API 密钥</p><p class="empty-hint mono">点击「生成密钥」创建第一个访问令牌</p></div>
+    <div v-if="!loading && keys.length === 0" class="empty-state"><p class="empty-text">暂无 API 密钥</p><p class="empty-hint mono">点击「生成密钥」创建第一个访问令牌</p>
+      </div>
     <n-modal
       v-model:show="showCreate"
       preset="card"
@@ -22,7 +28,7 @@
       <template #header>
         <h2 id="key-create-title" class="key-create-title">生成 API 密钥</h2>
         <p id="key-create-description" class="key-create-description">
-          适用代理 <strong>{{ systemOne ? 'System One' : 'LLM' }}</strong>
+          适用模型 <strong>{{ systemOne ? '决策模型 System One' : '大模型 LLM' }}</strong>
         </p>
       </template>
       <label for="key-create-name" class="key-create-label">
@@ -52,6 +58,7 @@
 </template>
 
 <script setup lang="ts">
+import ModelTypeTabs from '../components/ModelTypeTabs.vue'
 import { ref, onMounted, h } from 'vue'
 import { NDataTable, NButton, NModal, NCard, NForm, NFormItem, NInput, NSpace, NSwitch, NIcon, NPopconfirm, useMessage } from 'naive-ui'
 import { formatLocalTime } from '../utils'
@@ -149,7 +156,7 @@ onMounted(loadKeys)
 </script>
 
 <style scoped>
-.page-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; }
+.page-header { display: flex; flex-wrap: wrap; row-gap: 10px; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; }
 .page-title { font-size: 28px; font-weight: 600; color: var(--mb-text-1); margin: 0; letter-spacing: -0.02em; }
 .page-subtitle { margin: 6px 0 0; color: var(--mb-text-3); font-size: 13px; }
 .create-btn { font-weight: 600; }

@@ -1,7 +1,9 @@
 <template>
   <div class="dashboard">
     <div class="page-header">
-      <h1 class="page-title serif">仪表盘</h1>
+      <ModelTypeTabs>
+        <h1 class="page-title serif">仪表盘</h1>
+      </ModelTypeTabs>
       <p class="page-subtitle mono">用量概览 · 最近 7 天</p>
     </div>
 
@@ -97,6 +99,7 @@
 </template>
 
 <script setup lang="ts">
+import ModelTypeTabs from '../components/ModelTypeTabs.vue'
 import { ref, reactive, computed, onMounted, h } from 'vue'
 import { NSpin, NDataTable, NSwitch, NSelect, NAlert, NButton, NEmpty, NTooltip } from 'naive-ui'
 import { adminRequest, errorMessage, proxyScopedPath, iconUrl } from '../api'
