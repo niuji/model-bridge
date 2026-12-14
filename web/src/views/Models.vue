@@ -4,7 +4,7 @@
       <div>
         <div class="page-eyebrow mono">CHANNEL OVERVIEW</div>
         <ModelTypeTabs>
-          <h1 class="page-title serif">通道信息<span class="title-dot">.</span></h1>
+          <h1 class="page-title serif">通道信息</h1>
         </ModelTypeTabs>
         <p class="page-subtitle">查看通道模型与最近 7 天的请求和 Token 用量。</p>
       </div>
@@ -154,7 +154,6 @@ onMounted(loadModels)
 .page-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 30px; }
 .page-eyebrow { color: var(--mb-text-3); font-size: 10px; font-weight: 500; letter-spacing: 0.16em; margin-bottom: 8px; }
 .page-title { margin: 0; font-size: 30px; line-height: 1.25; font-weight: 600; letter-spacing: -0.04em; color: var(--mb-text-1); }
-.title-dot { color: var(--mb-primary); margin-left: 3px; }
 .page-subtitle { margin: 10px 0 0; font-size: 13px; color: var(--mb-text-2); }
 .refresh-button { flex-shrink: 0; }
 .load-error { margin-bottom: 18px; }
