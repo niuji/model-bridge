@@ -165,6 +165,26 @@ pub async fn refresh_routes(state: &Arc<AppState>) -> anyhow::Result<()> {
             tracing::debug!("provider '{}' skipped from routing: {}", def.id, err);
             continue;
         }
+        if def.access_type == AccessType::File {
+            let Some(file) = state.file_providers.get(&def.id) else { continue };
+            if file.credentials.is_none() {
+                continue;
+            }
+            let models = file.models.iter().map(|(id, name)| ProviderModel {
+                id: id.clone(),
+                provider_id: def.id.clone(),
+                channel_type: def.channels[0].channel_type.clone(),
+                model_id: id.clone(),
+                model_name: name.clone(),
+            }).collect();
+            loaded.push(LoadedProvider {
+                def,
+                api_key: String::new(),
+                channels: merge_channels(&def.channels, &[]),
+                models,
+            });
+            continue;
+        }
         let config = get_provider_config(&state.db, &def.id).await?;
         let is_enabled = config.as_ref().map(|c| c.is_enabled).unwrap_or(false);
         if !is_enabled {
@@ -216,7 +236,7 @@ pub async fn refresh_routes(state: &Arc<AppState>) -> anyhow::Result<()> {
     for lp in &loaded {
         let enabled: Vec<&ChannelDetail> = lp.channels
             .iter()
-            .filter(|c| c.is_enabled && is_safe_base_url(&c.base_url))
+            .filter(|c| c.is_enabled && (lp.def.access_type == AccessType::File || is_safe_base_url(&c.base_url)))
             .collect();
         for ch in enabled.iter().copied().filter(|c| c.channel_type == "anthropic") {
             for model in lp.models.iter().filter(|m| m.channel_type == ch.channel_type) {
@@ -251,7 +271,7 @@ pub async fn refresh_routes(state: &Arc<AppState>) -> anyhow::Result<()> {
         let api_key = &lp.api_key;
 
         // 拒绝非 http(s) 的 base_url（file:// 等），避免被导向本地资源
-        for c in lp.channels.iter().filter(|c| c.is_enabled && !is_safe_base_url(&c.base_url)) {
+        for c in lp.channels.iter().filter(|c| def.access_type != AccessType::File && c.is_enabled && !is_safe_base_url(&c.base_url)) {
             tracing::warn!(
                 "provider '{}' channel '{}' base_url '{}' is not http(s), excluded from routing",
                 def.id, c.channel_type, c.base_url
@@ -259,7 +279,7 @@ pub async fn refresh_routes(state: &Arc<AppState>) -> anyhow::Result<()> {
         }
         let enabled: Vec<&ChannelDetail> = lp.channels
             .iter()
-            .filter(|c| c.is_enabled && is_safe_base_url(&c.base_url))
+            .filter(|c| c.is_enabled && (lp.def.access_type == AccessType::File || is_safe_base_url(&c.base_url)))
             .collect();
 
         let channel_headers = |channel_type: &str| {
@@ -1431,6 +1451,7 @@ mod config_error_tests {
             openai_responses_routes: Default::default(),
             anthropic_routes: Default::default(),
             system_one_routes: Default::default(),
+            file_providers: Default::default(),
             provider_defs: vec![def],
             db: pool,
             client: reqwest::Client::new(),
@@ -1499,6 +1520,7 @@ mod config_error_tests {
             openai_responses_routes: Default::default(),
             anthropic_routes: Default::default(),
             system_one_routes: Default::default(),
+            file_providers: Default::default(),
             provider_defs: vec![def],
             db: pool,
             client: reqwest::Client::new(),

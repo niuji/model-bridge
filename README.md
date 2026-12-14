@@ -142,6 +142,30 @@ curl http://localhost:10010/system-one/v1/systemone \
 
 Read the result at `answers.duplicate`. The upstream determines available question types, input limits, and output fields. For a custom provider, use channel type `system_one` and set `base_url` to the upstream version prefix before `/systemone`.
 
+### User-defined System One providers with Peta
+
+The native Rust adapter needs network access to Peta and its model gateway. Use the trusted querykey URL and tokens for your environment. When migrating from the Python SDK, supply the authentication URL and both tokens previously supplied by the SDK. Add an entry to the array in the service account’s `~/.mb/providers.json`. Restrict file access to that account. The optional icon accepts a PNG data URL, HTTPS URL or existing icon filename.
+
+```json
+[
+  {
+    "id": "example",
+    "name": "Example",
+    "access_type": "file",
+    "adapter": "peta",
+    "channels": [{ "type": "system_one", "base_url": "/v1" }],
+    "models": { "<upstream-model-id>": "<display-name>" },
+    "app_id": "<your-app-id>",
+    "kid": "<your-kid>",
+    "auth_url": "https://auth.example.com/api-key/querykey",
+    "peta_token": "<your-peta-token>",
+    "herald_token": "<your-herald-token>"
+  }
+]
+```
+
+Restart the gateway after editing the file. All valid System One gateway keys share this provider’s upstream credentials. If any authentication field is missing or blank, the provider remains visible in the admin UI, but its models are unavailable and calls return HTTP 404. Each provider caches its Bearer key, endpoint and authentication metadata in memory for 30 minutes. Concurrent calls share one refresh. A model response of HTTP 401 or 403 invalidates that key and triggers one retry. Credential exchange failures return HTTP 502. Restarting clears the cache.
+
 ## Configuration
 
 `model-bridge.toml` is optional; defaults are shown below. See [`model-bridge.toml.example`](model-bridge.toml.example) for a commented template.
@@ -166,6 +190,8 @@ Providers are defined in three layers, merged at startup:
 1. **Builtin `providers.json`** — id, name, channels, models endpoint. Embedded in the binary. Ships with **OpenAI, DeepSeek, Kimi, MiniMax, 小米 MiMo (Xiaomi MiMo), 智谱 (BigModel), SiliconFlow, OpenRouter, 火山方舟 (Volcengine Ark)** — `providers.json` is the source of truth for this list.
 2. **`~/.mb/providers.json`** — same schema; a matching `id` overrides the builtin, a new `id` is appended. Use this for private or corporate providers without forking the repo.
 3. **SQLite** (runtime overrides, via the admin UI) — upstream API key, enabled state, per-channel base URL, model whitelist.
+
+Model Bridge skips individual entries with invalid IDs or field types and keeps the last valid definition for that ID. If the file cannot be read or parsed as a JSON array, only builtin providers load.
 
 Set the optional `console_url` field to an HTTP(S) URL to show a console link on the provider card. For example, `[{"id":"deepseek","console_url":"https://platform.deepseek.com/"}]` in `~/.mb/providers.json` overrides the builtin link; `"console_url": null` hides it.
 

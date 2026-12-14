@@ -59,6 +59,26 @@ pub(super) async fn decorate(state: &AppState, value: &mut Value) -> anyhow::Res
         return Ok(());
     };
     value["access_type"] = serde_json::to_value(def.access_type)?;
+    if let Some(file) = state.file_providers.get(&id) {
+        let enabled = def.config_error.is_none() && file.credentials.is_some();
+        value["is_enabled"] = json!(enabled);
+        value["models"] = json!(file.models);
+        value["adapter"] = json!(def.adapter);
+        value["has_cost_api_key"] = json!(false);
+        value["balance"] = Value::Null;
+        value["usage"] = Value::Null;
+        value["drift"] = Value::Null;
+        if let Some(object) = value.as_object_mut() {
+            object.remove("api_key");
+            object.remove("workspace_id");
+        }
+        if let Some(channels) = value["channels"].as_array_mut() {
+            for ch in channels {
+                ch["is_enabled"] = json!(enabled);
+                ch["model_count"] = json!(file.models.len());
+            }
+        }
+    }
     if def.access_type == AccessType::Subscription {
         let mut auth = serde_json::to_value(state.subscription.summary(&id).await?)?;
         auth["login_available"] = json!(state.encryption_key.is_some());
@@ -338,6 +358,7 @@ mod tests {
             openai_responses_routes: Arc::new(RwLock::new(HashMap::new())),
             anthropic_routes: Arc::new(RwLock::new(HashMap::new())),
             system_one_routes: Default::default(),
+            file_providers: Default::default(),
             provider_defs: defs,
             db,
             client,

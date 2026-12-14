@@ -86,6 +86,7 @@ pub enum AccessType {
     #[default]
     ApiKey,
     Subscription,
+    File,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -226,6 +227,18 @@ pub fn validate_channel_types(def: &ProviderDef) -> Option<String> {
     {
         return Some("订阅接入不支持自定义请求头".into());
     }
+    if def.access_type == AccessType::File
+        && (def.adapter.as_deref() != Some("peta")
+            || def.channels.len() != 1
+            || def.channels[0].channel_type != "system_one"
+            || !def.channels[0].base_url.strip_prefix("/v").is_some_and(|version| {
+                !version.is_empty() && version.bytes().all(|c| c.is_ascii_digit())
+            })
+            || def.channels[0].models_endpoint.is_some()
+            || !def.channels[0].headers.is_empty())
+    {
+        return Some("文件接入需要 peta 适配器和单个 System One 通道，版本路径形如 /v1".into());
+    }
     let mut seen: Vec<&str> = Vec::new();
     let mut dups: Vec<&str> = Vec::new();
     for ch in &def.channels {
@@ -248,7 +261,7 @@ pub fn validate_channel_types(def: &ProviderDef) -> Option<String> {
 /// 加载 Provider 定义：编译期内嵌的 providers.json + ~/.mb/providers.json 用户自定义合并。
 /// 用户自定义中同 id 浅合并覆盖（用户写的 key 赢，没写的继承内置；显式 null 才移除），新 id 追加。
 /// 内置定义停在 Value 层参与合并——struct 层分不清「没写」和「写了个默认值」。
-pub fn load_providers() -> anyhow::Result<Vec<ProviderDef>> {
+pub fn load_providers() -> anyhow::Result<(Vec<ProviderDef>, FileProviders)> {
     let builtin: Vec<serde_json::Value> = serde_json::from_str(include_str!("../providers.json"))?;
 
     // 用户文件可缺省；存在但读不出/JSON 语法坏 → warn 后弃用（内置定义照常生效）
@@ -261,16 +274,51 @@ pub fn load_providers() -> anyhow::Result<Vec<ProviderDef>> {
         None => Vec::new(),
     };
 
-    // 条目缺 id 或合并后反序列化不过 → 同样整体弃用用户文件（沿用旧「单条目坏→全文件弃」，
-    // 避免半套配置静默生效）。内置内容编译期内嵌、已知合法，此分支只可能由用户条目触发。
-    let providers = match merge_user_defs(&builtin, user_values).and_then(|merged| defs_from_values(&merged)) {
-        Ok(providers) => providers,
-        Err(e) => {
-            tracing::warn!("invalid user provider file ~/.mb/providers.json, using builtin definitions only: {}", e);
-            defs_from_values(&builtin)?
+    parse_providers(&merge_user_defs(&builtin, user_values))
+}
+
+#[derive(Deserialize)]
+pub struct PetaCredentials {
+    pub app_id: String,
+    pub kid: String,
+    pub auth_url: String,
+    pub peta_token: String,
+    pub herald_token: String,
+    #[serde(skip)]
+    pub gateway: tokio::sync::Mutex<Option<std::sync::Arc<crate::state::PetaGateway>>>,
+}
+
+pub struct FileProvider {
+    pub models: HashMap<String, String>,
+    pub credentials: Option<PetaCredentials>,
+}
+
+pub type FileProviders = HashMap<String, FileProvider>;
+
+// Keep credentials out of ProviderDef, which is debuggable and feeds admin responses.
+pub fn parse_providers(values: &[serde_json::Value]) -> anyhow::Result<(Vec<ProviderDef>, FileProviders)> {
+    let mut defs = mark_config_errors(defs_from_values(values)?);
+    let mut files = FileProviders::new();
+    for (def, entry) in defs.iter_mut().zip(values) {
+        if def.access_type != AccessType::File {
+            continue;
         }
-    };
-    Ok(mark_config_errors(providers))
+        let file = FileProvider {
+            models: serde_json::from_value(entry["models"].clone()).unwrap_or_default(),
+            credentials: PetaCredentials::deserialize(entry).ok().filter(|creds| {
+                [&creds.app_id, &creds.kid, &creds.peta_token, &creds.herald_token]
+                    .iter()
+                    .all(|value| !value.trim().is_empty())
+                    && reqwest::Url::parse(creds.auth_url.trim())
+                        .is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+            }),
+        };
+        if file.models.is_empty() || file.models.keys().any(|id| id.trim().is_empty()) {
+            def.config_error = Some("请在用户配置中声明模型 ID 和显示名称".into());
+        }
+        files.insert(def.id.clone(), file);
+    }
+    Ok((defs, files))
 }
 
 /// 读 ~/.mb/providers.json（文件可缺省）。存在但读不出/JSON 语法坏 → Err。
@@ -292,37 +340,41 @@ fn defs_from_values(values: &[serde_json::Value]) -> anyhow::Result<Vec<Provider
         .collect()
 }
 
-/// 用户覆盖条目与内置定义的浅合并：同 id 时用户条目写到的 key 覆盖、没写的 key 继承内置，
-/// 新 id 追加。返回完整合并后的定义列表（Value 层，调用方再统一反序列化）。
-/// 任一用户条目不是对象或缺 string id → Err：调用方整体弃用该文件（与旧「单条目坏→全文件弃」一致）。
-fn merge_user_defs(builtin: &[serde_json::Value], user: Vec<serde_json::Value>) -> anyhow::Result<Vec<serde_json::Value>> {
+/// 先浅合并再校验，避免部分覆盖因缺少继承字段被误拒。校验失败时保留同 ID 的上一份有效定义。
+fn merge_user_defs(
+    builtin: &[serde_json::Value],
+    user: Vec<serde_json::Value>,
+) -> Vec<serde_json::Value> {
     let mut merged = builtin.to_vec();
-    for entry in user {
-        let obj = entry
-            .as_object()
-            .ok_or_else(|| anyhow::anyhow!("user provider entry must be an object"))?;
-        let id = obj
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| anyhow::anyhow!("user provider entry missing string 'id'"))?;
-        match merged
-            .iter_mut()
-            .find(|p| p.get("id").and_then(serde_json::Value::as_str) == Some(id))
-        {
-            Some(existing) => {
-                tracing::info!("user provider '{}' overrides builtin definition", id);
-                // 浅合并：用户写到的 key 覆盖，其余继承内置；数组/对象值整体替换，不做元素级合并
-                let mut combined = existing.as_object().cloned().unwrap_or_default();
-                combined.extend(obj.iter().map(|(k, v)| (k.clone(), v.clone())));
-                *existing = serde_json::Value::Object(combined);
+    for (index, entry) in user.into_iter().enumerate() {
+        let Some(id) = entry.get("id").and_then(|v| v.as_str()).filter(|id| !id.trim().is_empty()) else {
+            tracing::warn!(index, "skipping ~/.mb/providers.json entry: expected a non-empty string id");
+            continue;
+        };
+        let existing = merged.iter_mut().find(|p| p["id"] == id);
+        let candidate = match existing.as_deref().and_then(|p| p.as_object()) {
+            Some(base) => {
+                let mut combined = base.clone();
+                combined.extend(entry.as_object().unwrap().clone());
+                serde_json::Value::Object(combined)
             }
-            None => {
-                tracing::info!("user provider '{}' added from ~/.mb/providers.json", id);
-                merged.push(entry);
-            }
+            None => entry,
+        };
+
+        // Serde 的错误文本可能包含请求头或凭据原值，只记录条目位置和供应商 ID。
+        if ProviderDef::deserialize(&candidate).is_err() {
+            tracing::warn!(index, provider_id = %candidate["id"], "skipping invalid ~/.mb/providers.json entry");
+            continue;
+        }
+        if let Some(previous) = existing {
+            tracing::info!("user provider {} overrides existing definition", candidate["id"]);
+            *previous = candidate;
+        } else {
+            tracing::info!("user provider {} added from ~/.mb/providers.json", candidate["id"]);
+            merged.push(candidate);
         }
     }
-    Ok(merged)
+    merged
 }
 
 /// 给每个 provider 打上声明层校验结果。必须在用户覆盖合并「之后」跑：
@@ -544,7 +596,7 @@ mod tests {
             r#"[{"id":"volcark","usage":{"adapter":"volcengine","params":{"access_key":"AKLT1"}}}]"#,
         )
         .unwrap();
-        let merged = merge_user_defs(&builtin_values(), user).unwrap();
+        let merged = merge_user_defs(&builtin_values(), user);
         let volc = merged.iter().find(|v| v["id"] == "volcark").unwrap();
         assert_eq!(volc["name"], "火山方舟");
         assert_eq!(volc["channels"].as_array().unwrap().len(), 1);
@@ -563,7 +615,7 @@ mod tests {
             r#"[{"id":"deepseek","channels":[{"type":"anthropic","base_url":"https://x.example.com"}],"usage":null}]"#,
         )
         .unwrap();
-        let merged = merge_user_defs(&builtin_values(), user).unwrap();
+        let merged = merge_user_defs(&builtin_values(), user);
         let ds = merged.iter().find(|v| v["id"] == "deepseek").unwrap();
         assert_eq!(ds["channels"].as_array().unwrap().len(), 1);
         assert_eq!(ds["channels"][0]["type"], "anthropic");
@@ -575,20 +627,52 @@ mod tests {
     fn new_id_entry_appended_intact() {
         let user: Vec<serde_json::Value> =
             serde_json::from_str(r#"[{"id":"trip","name":"Trip","channels":[]}]"#).unwrap();
-        let merged = merge_user_defs(&builtin_values(), user).unwrap();
+        let merged = merge_user_defs(&builtin_values(), user);
         assert_eq!(merged.len(), 3);
         assert_eq!(merged[2]["id"], "trip");
     }
 
     #[test]
-    fn entry_without_string_id_is_rejected() {
-        let user: Vec<serde_json::Value> = serde_json::from_str(r#"[{"name":"X"}]"#).unwrap();
-        assert!(merge_user_defs(&builtin_values(), user).is_err());
+    fn invalid_user_entries_do_not_hide_other_providers() {
+        use serde_json::json;
+        let user = vec![
+            json!({"id":"trip","name":"Trip"}),
+            json!({"id":"broken","name":"Broken","access_type":"unknown"}),
+            json!({"name":"Missing ID"}),
+            json!({"id":42,"name":"Numeric ID"}),
+            json!({"id":" ","name":"Blank ID"}),
+            json!("not an object"),
+            json!({"id":"volcark","name":"Override"}),
+            json!({"id":"sdk","name":"SDK","access_type":"file","adapter":"peta",
+                "channels":[{"type":"system_one","base_url":"/v1"}],
+                "models":{"test":"Test"},"app_id":"example","kid":"example",
+                "auth_url":"https://example.org/querykey","peta_token":"test","herald_token":"test"}),
+        ];
+        let merged = merge_user_defs(&builtin_values(), user);
+        let (defs, files) = parse_providers(&merged).unwrap();
+        let ids: Vec<_> = defs.iter().map(|def| def.id.as_str()).collect();
+        assert_eq!(ids, ["volcark", "deepseek", "trip", "sdk"]);
+        assert_eq!(defs[0].name, "Override");
+        assert!(files["sdk"].credentials.is_some());
     }
 
     #[test]
-    fn non_object_entry_is_rejected() {
-        let user: Vec<serde_json::Value> = serde_json::from_str(r#"["oops"]"#).unwrap();
-        assert!(merge_user_defs(&builtin_values(), user).is_err());
+    fn invalid_user_overrides_preserve_last_valid_definition() {
+        use serde_json::json;
+        let user = vec![
+            json!({"id":"volcark","name":"Invalid override","channels":false}),
+            json!({"id":"deepseek","name":"Valid override"}),
+            json!({"id":"deepseek","name":"Invalid override","channels":[
+                {"type":"openai_chat","base_url":"https://example.com","headers":{"Authorization":"secret"}}
+            ]}),
+            json!({"id":"added","name":"Added"}),
+            json!({"id":"added","name":null}),
+        ];
+        let merged = merge_user_defs(&builtin_values(), user);
+        let (defs, _) = parse_providers(&merged).unwrap();
+        assert_eq!(defs[0].name, "火山方舟");
+        assert_eq!(defs[0].channels.len(), 1);
+        assert_eq!(defs[1].name, "Valid override");
+        assert_eq!(defs[2].name, "Added");
     }
 }

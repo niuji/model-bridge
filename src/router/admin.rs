@@ -110,6 +110,9 @@ pub async fn update_provider(
     let Some(def) = state.provider_defs.iter().find(|d| d.id == id) else {
         return (StatusCode::NOT_FOUND, Json(serde_json::json!({"error":"provider not found"}))).into_response();
     };
+    if def.access_type == crate::config::AccessType::File {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error":"provider managed in user configuration"}))).into_response();
+    }
     if def.access_type == crate::config::AccessType::Subscription &&
         (!req.api_key.is_empty() || req.settings.workspace_id.as_deref().is_some_and(|v| !v.is_empty()) || req.settings.cost_api_key.as_deref().is_some_and(|v| !v.is_empty())) {
         return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error":"subscription provider does not accept API Key settings"}))).into_response();

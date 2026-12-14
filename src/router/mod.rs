@@ -4,6 +4,7 @@ pub mod models_list;
 pub mod proxy;
 pub(crate) mod request_log;
 mod subscription_proxy;
+mod peta;
 mod subscription_admin;
 
 #[cfg(test)]

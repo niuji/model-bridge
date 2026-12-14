@@ -79,7 +79,7 @@
 </template>
 
 <script setup lang="ts">
-import { proxyScopedPath } from '../api'
+import { proxyScopedPath, iconUrl } from '../api'
 import { ref, computed, onMounted, h } from 'vue'
 import { NDataTable, NPagination, NTooltip, NModal, NButton, NSpace } from 'naive-ui'
 import { formatLocalTime } from '../utils'
@@ -112,8 +112,6 @@ const maxLatency = computed(() => {
 const rangeStart = computed(() => (total.value === 0 ? 0 : (page.value - 1) * pageSize + 1))
 const rangeEnd = computed(() => Math.min(page.value * pageSize, total.value))
 
-// 复用 Providers.vue 的图标解析：http(s) 直链，否则走 /icons/<file>。
-function iconUrl(icon: string): string { return /^https?:\/\//.test(icon) ? icon : `/icons/${icon}` }
 
 function fmtToken(n: any): string {
   if (n == null) return '—'

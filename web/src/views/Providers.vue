@@ -34,8 +34,10 @@
                   <h2 class="card-name serif">{{ p.name }}</h2>
                   <div class="card-meta mono">
                     <span class="card-status-dot" :class="{ on: p.is_enabled && !p.config_error }" />
-                    <span class="status-word">{{ p.config_error ? '配置错误' : (p.is_enabled ? '已启用' : '已停用') }}</span>
-                    <span class="access-badge">{{ p.access_type === 'subscription' ? '订阅' : 'API Key' }}</span>
+                    <span v-if="p.access_type === 'file' && !p.config_error" class="status-word">{{ p.is_enabled ? '已配置' : '未配置凭据' }}</span>
+                    <span v-else class="status-word">{{ p.config_error ? '配置错误' : (p.is_enabled ? '已启用' : '已停用') }}</span>
+                    <span v-if="p.access_type === 'file'" class="access-badge">用户配置</span>
+                    <span v-else class="access-badge">{{ p.access_type === 'subscription' ? '订阅' : 'API Key' }}</span>
                     <span v-if="p.access_type === 'subscription'">{{ authLabel(p.auth) }}</span>
                     <span class="meta-sep">·</span>
                     <span>{{ enabledModelTotal(p) }} 模型</span>
@@ -54,7 +56,7 @@
                     </span>
                   </div>
                 </div>
-                <n-switch :value="p.is_enabled" size="small" :disabled="!!p.config_error || togglingProviders.has(p.id)" :loading="togglingProviders.has(p.id)" @update:value="(v: boolean) => quickToggle(p, v)" @click.stop />
+                <n-switch v-if="p.access_type !== 'file'" :value="p.is_enabled" size="small" :disabled="!!p.config_error || togglingProviders.has(p.id)" :loading="togglingProviders.has(p.id)" @update:value="(v: boolean) => quickToggle(p, v)" @click.stop />
               </div>
 
               <div class="card-channels">
@@ -65,7 +67,7 @@
                   :class="{ off: !ch.is_enabled }"
                 >
                   <span class="ch-dot" :class="{ on: ch.is_enabled }" />
-                  <span class="ch-label mono">{{ channelLabel(ch.channel_type) }}</span>
+                  <span class="ch-label mono">{{ channelLabel(ch.channel_type) }}{{ p.access_type === 'file' ? ' · ' + Object.keys(p.models || {}).join(', ') : '' }}</span>
                   <span class="ch-count mono">{{ ch.model_count }}</span>
                 </div>
               </div>
@@ -125,7 +127,7 @@
                     </svg>
                   </button>
                 </div>
-                <span v-else class="card-config-hint">配置模型 <span aria-hidden="true">→</span></span>
+                <span v-else class="card-config-hint">{{ p.access_type === 'file' ? '查看配置说明' : '配置模型' }} <span aria-hidden="true">→</span></span>
               </div>
             </article>
           </div>
@@ -136,6 +138,17 @@
         <p class="mono">暂无供应商配置</p>
       </div>
     </n-spin>
+
+    <n-modal v-model:show="showFileConfig" :title="`${fileProvider?.name} · 用户配置`" style="width: min(560px, 94vw)" preset="card">
+      <p>在网关运行用户的 <code>~/.mb/providers.json</code> 中找到 <code>{{ fileProvider?.id }}</code>，直接填写以下供应商字段。</p>
+      <pre class="file-example">"app_id": "&lt;AppId&gt;",
+"kid": "&lt;Kid&gt;",
+"auth_url": "&lt;Peta querykey 完整地址&gt;",
+"peta_token": "&lt;Peta Token&gt;",
+"herald_token": "&lt;Herald Token&gt;"</pre>
+      <p>仅允许网关运行用户读取此文件。重启网关后，所有有效的 System One 密钥都可以使用这组凭据调用 <code>{{ Object.keys(fileProvider?.models || {}).join(', ') }}</code>。</p>
+      <p v-if="fileProvider?.adapter === 'peta'">网关需要能访问 Peta 认证服务和模型服务。</p>
+    </n-modal>
 
     <n-modal
       :show="showConfig"
@@ -367,7 +380,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { adminRequest, errorMessage } from '../api'
+import { adminRequest, errorMessage, iconUrl } from '../api'
 import { NButton, NCheckbox, NForm, NFormItem, NInput, NModal, NSpace, NSpin, NSwitch, useMessage } from 'naive-ui'
 
 const props = defineProps<{ systemOne?: boolean }>()
@@ -379,8 +392,8 @@ interface DriftSummary { new: number; removed: number }
 interface Balance { adapter: string; status: string; data?: Record<string, any> | null; error_msg?: string | null; fetched_at: string }
 interface UsageDef { adapter: string; params?: Record<string, any>; result?: string; display?: string }
 interface AuthSummary { status: 'authorized' | 'reauth_required' | 'unconfigured'; account_label?: string; login_available?: boolean }
-interface ProviderAccess { access_type?: 'api_key' | 'subscription'; adapter?: string; auth?: AuthSummary }
-interface ProviderSummary extends ProviderAccess { console_url?: string; has_cost_api_key: boolean; id: string; name: string; icon?: string; is_enabled: boolean; channels: ChannelInfo[]; drift?: DriftSummary; usage?: UsageDef; balance?: Balance | null; config_error?: string }
+interface ProviderAccess { access_type?: 'api_key' | 'subscription' | 'file'; adapter?: string; auth?: AuthSummary }
+interface ProviderSummary extends ProviderAccess { models?: Record<string, string>; console_url?: string; has_cost_api_key: boolean; id: string; name: string; icon?: string; is_enabled: boolean; channels: ChannelInfo[]; drift?: DriftSummary; usage?: UsageDef; balance?: Balance | null; config_error?: string }
 interface ChangeEntry { model_id: string; model_name: string }
 interface ChannelChange { channel_type: string; added: ChangeEntry[]; removed: ChangeEntry[] }
 interface ProviderModel { id: string; provider_id: string; channel_type: string; model_id: string; model_name: string }
@@ -395,6 +408,8 @@ interface FormState { workspace_id: string; api_key: string; is_enabled: boolean
 const providers = ref<ProviderSummary[]>([])
 const loading = ref(false)
 const showConfig = ref(false)
+const showFileConfig = ref(false)
+const fileProvider = ref<ProviderSummary | null>(null)
 const editProvider = ref<ProviderDetail | null>(null)
 const saving = ref(false)
 const togglingProviders = ref(new Set<string>())
@@ -583,7 +598,6 @@ const activeModelCount = computed(() => visibleModels.value.filter(m => m.model_
 const isDirty = computed(() => snapshotForm(form.value) !== initialSnapshot.value)
 
 function channelLabel(type: string): string { return CHANNEL_LABELS[type] || type }
-function iconUrl(icon: string): string { return /^https?:\/\//.test(icon) ? icon : `/icons/${icon}` }
 function normId(s: string): string { return s.trim().toLowerCase() }
 function channelModelCount(type: string): number { return (form.value.modelsByChannel[type] || []).filter(m => m.model_id.trim()).length }
 function pad2(n: number): string { return String(n).padStart(2, '0') }
@@ -811,6 +825,11 @@ function onCardClick(p: ProviderSummary) {
 async function openConfig(summary: ProviderSummary) {
   // 唯一收口：卡片 click 与 Enter/Space 三个入口都走这里，声明层报错的 provider 不开详情
   if (summary.config_error) return
+  if (summary.access_type === 'file') {
+    fileProvider.value = summary
+    showFileConfig.value = true
+    return
+  }
   const res = await fetch(`${API_BASE}/providers/${summary.id}`)
   editProvider.value = await res.json()
   const p = editProvider.value!
@@ -1070,6 +1089,7 @@ onMounted(() => {
 /* ---- status groups ---- */
 /* 组名只留给 aria：状态本身卡片上已有（状态点/在线-停用文字/警告图标），
    分区靠 hairline 表达。没有这条线时，一行刚好排满的组和换行无法区分。 */
+.file-example { padding: 14px; background: var(--mb-bg); border-radius: 8px; overflow-x: auto; font-size: 13px; }
 .provider-groups { display: flex; flex-direction: column; gap: 26px; }
 .provider-group + .provider-group::before {
   content: ''; display: block; height: 1px; margin-bottom: 26px;

@@ -20,6 +20,13 @@ pub struct ProviderRoute {
     pub headers: axum::http::HeaderMap,
 }
 
+// Each file provider owns one credential set and a single versioned System One endpoint.
+pub struct PetaGateway {
+    pub endpoint: reqwest::Url,
+    pub headers: axum::http::HeaderMap,
+    pub issued: std::time::Instant,
+}
+
 /// 应用程序全局状态
 pub struct AppState {
     pub subscription: Arc<crate::providers::openai_subscription::SubscriptionService>,
@@ -37,6 +44,7 @@ pub struct AppState {
     pub openai_responses_routes: Arc<RwLock<HashMap<String, ProviderRoute>>>,
     /// anthropic 格式的检索 id → ProviderRoute（检索 key 全小写；非 claude-/anthropic 开头的模型写入时补 claude- 前缀）
     pub anthropic_routes: Arc<RwLock<HashMap<String, ProviderRoute>>>,
+    pub file_providers: crate::config::FileProviders,
     pub system_one_routes: Arc<RwLock<HashMap<String, ProviderRoute>>>,
     /// Provider 定义（来自配置文件）
     pub provider_defs: Vec<ProviderDef>,

@@ -81,7 +81,7 @@ import { computed, onMounted, ref } from 'vue'
 import { NAlert, NButton } from 'naive-ui'
 import ChannelUsage from '../components/ChannelUsage.vue'
 import { balancedColumns } from '../utils/balancedColumns'
-import { adminRequest, errorMessage } from '../api'
+import { adminRequest, errorMessage, iconUrl } from '../api'
 
 interface Model { id: string; name: string; provider_id: string; provider_name: string; provider_icon?: string | null }
 interface Channel { channel_type: string; models: Model[] }
@@ -123,9 +123,6 @@ function providerCount(type: string): number {
   return new Set(channelModels(type).map(model => model.provider_id)).size
 }
 
-function iconUrl(icon: string): string {
-  return /^https?:\/\//.test(icon) ? icon : `/icons/${icon}`
-}
 
 function refresh() {
   refreshKey.value += 1

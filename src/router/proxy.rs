@@ -266,6 +266,9 @@ async fn proxy_to_provider(
     };
 
     drop(routes);
+    if route.access_type == crate::config::AccessType::File {
+        return super::peta::proxy(state, route, api_key_id, client, body).await;
+    }
     if route.access_type == crate::config::AccessType::Subscription {
         return super::subscription_proxy::proxy(state, route, method, headers, body, api_key_id, client).await;
     }
@@ -764,7 +767,7 @@ fn extract_model_from_body(body: &[u8]) -> Option<String> {
 }
 
 /// 将请求体中的 model 字段替换为路由表中存储的原始大小写
-fn replace_model_in_body(body: &[u8], canonical_model: &str) -> Vec<u8> {
+pub(super) fn replace_model_in_body(body: &[u8], canonical_model: &str) -> Vec<u8> {
     if body.is_empty() {
         return body.to_vec();
     }
@@ -1290,6 +1293,7 @@ mod response_regression_tests {
             openai_responses_routes: Arc::new(RwLock::new(HashMap::new())),
             anthropic_routes: Arc::new(RwLock::new(HashMap::new())),
             system_one_routes: Default::default(),
+            file_providers: Default::default(),
             provider_defs: vec![],
             db,
             client: reqwest::Client::new(),

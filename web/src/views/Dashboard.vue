@@ -99,7 +99,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, h } from 'vue'
 import { NSpin, NDataTable, NSwitch, NSelect, NAlert, NButton, NEmpty, NTooltip } from 'naive-ui'
-import { adminRequest, errorMessage, proxyScopedPath } from '../api'
+import { adminRequest, errorMessage, proxyScopedPath, iconUrl } from '../api'
 import { formatLocalHour } from '../utils'
 import type { DataTableColumns } from 'naive-ui'
 import VChart from 'vue-echarts'
@@ -192,7 +192,6 @@ const hourlyOption = computed(() => buildHourlyOption(CHART.value))
 const heatmapOption = computed(() => buildHeatmapOption(CHART.value))
 
 const providerMap = ref<Record<string, { name: string; icon?: string }>>({})
-function iconUrl(icon: string): string { return /^https?:\/\//.test(icon) ? icon : `/icons/${icon}` }
 async function loadProviderMap() {
   try {
     const providers: { id: string; name: string; icon?: string }[] = await (await adminRequest('/providers')).json()

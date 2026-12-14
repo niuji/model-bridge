@@ -158,6 +158,7 @@ async fn build_state_with_defs(defs: Vec<ProviderDef>) -> Arc<AppState> {
         openai_responses_routes: Arc::new(RwLock::new(HashMap::new())),
         anthropic_routes: Arc::new(RwLock::new(HashMap::new())),
         system_one_routes: Default::default(),
+        file_providers: Default::default(),
         provider_defs: defs,
         db: pool,
         client,
@@ -192,6 +193,7 @@ async fn build_state(
         openai_responses_routes: Arc::new(RwLock::new(responses)),
         anthropic_routes: Arc::new(RwLock::new(anthropic)),
         system_one_routes: Default::default(),
+        file_providers: Default::default(),
         provider_defs: vec![],
         db: pool,
         client,
@@ -2500,4 +2502,217 @@ async fn api_keys_are_scoped_to_their_proxy() {
             assert_eq!(response.status(), if index == authorized { 200 } else { 401 });
         }
     }
+}
+
+#[tokio::test]
+async fn file_provider_skips_missing_or_blank_credentials() {
+    use serde_json::json;
+    for field in ["app_id", "kid", "auth_url", "peta_token", "herald_token"] {
+        for value in [None, Some(" ")] {
+            let mut entry = json!({
+                "id":"example","name":"Example","access_type":"file","adapter":"peta",
+                "channels":[{"type":"system_one","base_url":"/v1"}],
+                "models":{"Example-4":"Example model"},
+                "app_id":"app","kid":"example","auth_url":"https://example.org/querykey",
+                "peta_token":"private","herald_token":"herald"
+            });
+            if let Some(value) = value {
+                entry[field] = json!(value);
+            } else {
+                entry.as_object_mut().unwrap().remove(field);
+            }
+            let (defs, files) = crate::config::parse_providers(&[entry]).unwrap();
+            let mut state = build_state_with_defs(defs).await;
+            Arc::get_mut(&mut state).unwrap().file_providers = files;
+            refresh_routes(&state).await.unwrap();
+            assert!(state.system_one_routes.read().await.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn file_provider_shares_private_credentials_across_system_one_keys() {
+    use serde_json::json;
+    let (defs, files) = crate::config::parse_providers(&[json!({
+        "id":"example","name":"Example SDK","icon":"data:image/png;base64,example",
+        "access_type":"file","adapter":"peta",
+        "channels":[{"type":"system_one","base_url":"/v1"}],
+        "models":{"Example-4":"Example model"},
+        "app_id":"app-example","kid":"kid-example","auth_url":"https://example.org/querykey",
+        "peta_token":"private-token","herald_token":"private-herald"
+    })])
+    .unwrap();
+    let mut state = build_state_with_defs(defs).await;
+    Arc::get_mut(&mut state).unwrap().file_providers = files;
+    refresh_routes(&state).await.unwrap();
+    let route = state.system_one_routes.read().await["example-4"].clone();
+    assert_eq!(route.model_id, "Example-4");
+    assert_eq!(route.provider_id, "example");
+    for id in ["a", "b"] {
+        state.api_key_cache.write().await.insert(
+            format!("system_one:{}", hex_sha256(&format!("mb-{id}"))),
+            id.into(),
+        );
+    }
+    use axum::response::IntoResponse;
+    let response = super::admin::list_providers(axum::extract::State(state.clone()))
+        .await
+        .into_response();
+    let bytes = axum::body::to_bytes(response.into_body(), 65536)
+        .await
+        .unwrap();
+    let list: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(list[0]["name"], "Example SDK");
+    assert_eq!(list[0]["icon"], "data:image/png;base64,example");
+    assert_eq!(list[0]["is_enabled"], true);
+    assert!(!list[0].to_string().contains("kid-"));
+    assert!(!list[0].to_string().contains("app-"));
+    assert!(!list[0].to_string().contains("private-"));
+    let proxy = spawn_proxy(state).await;
+    let client = http();
+    for id in ["a", "b"] {
+        let token = format!("mb-{id}");
+        let list = client
+            .get(format!("{proxy}/system-one/v1/models"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap();
+        assert_eq!(list["models"][0]["name"], "example-4");
+    }
+    let response = client
+        .post(format!("{proxy}/system-one/v1/systemone"))
+        .json(&json!({"model":"example-4"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 401);
+}
+
+#[tokio::test]
+#[ignore = "requires isolated HOME with one configured file model and Peta access"]
+async fn peta_native_system_one() {
+    let (defs, files) = crate::config::load_providers().unwrap();
+    let model = files
+        .values()
+        .next()
+        .unwrap()
+        .models
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    let mut state = build_state_with_defs(defs).await;
+    Arc::get_mut(&mut state).unwrap().file_providers = files;
+    refresh_routes(&state).await.unwrap();
+    for id in ["first", "second"] {
+        state.api_key_cache.write().await.insert(
+            format!("system_one:{}", hex_sha256(&format!("mb-{id}"))),
+            id.into(),
+        );
+    }
+    let proxy = spawn_proxy(state.clone()).await;
+    let credentials = state.file_providers.values().next().unwrap().credentials.as_ref().unwrap();
+    let mut previous = None;
+    for id in ["first", "second"] {
+        let response = http().post(format!("{proxy}/system-one/v1/systemone"))
+        .bearer_auth(format!("mb-{id}")).json(&serde_json::json!({
+            "model":model, "state":"I have two cats.",
+            "questions":{
+                "pet":{"type":"choice","instructions":"Which pet do I have?","criteria":{"cat":"cats","dog":"dogs"}},
+                "cats":{"type":"noul","instructions":"I have cats."},
+                "count":{"type":"score","instructions":"How many cats do I have?","criteria":["zero","one","two","three"]}
+            }
+        })).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        let data = response.json::<serde_json::Value>().await.unwrap();
+        assert!(data["model"].is_string());
+        assert_eq!(data["answers"]["pet"]["choice"], "cat");
+        assert!(data["answers"]["cats"]["noul"].as_f64().unwrap() > 0.5);
+        assert!((data["answers"]["count"]["score"].as_f64().unwrap() - 2.0).abs() < 0.5);
+        let current = credentials.gateway.lock().await.clone().unwrap();
+        if let Some(first) = previous.replace(current.clone()) {
+            assert!(Arc::ptr_eq(&first, &current));
+        }
+    }
+}
+
+#[tokio::test]
+async fn peta_native_exchange_and_errors() {
+    use serde_json::{json, Value};
+    let server = MockServer::start().await;
+    let (defs, files) = crate::config::parse_providers(&[json!({
+        "id":"example","name":"Example","access_type":"file","adapter":"peta",
+        "channels":[{"type":"system_one","base_url":"/v1"}],
+        "models":{"Example-4":"Example model"},
+        "app_id":"app","kid":"abc","peta_token":"private","herald_token":"herald",
+        "auth_url":format!("{}/api-key/querykey",server.uri())
+    })])
+    .unwrap();
+    let mut state = build_state_with_defs(defs).await;
+    Arc::get_mut(&mut state).unwrap().file_providers = files;
+    refresh_routes(&state).await.unwrap();
+    state.api_key_cache.write().await.insert(
+        format!("system_one:{}", hex_sha256(TEST_KEY)),
+        "example".into(),
+    );
+    let proxy = spawn_proxy(state).await;
+    let call = || {
+        http()
+            .post(format!("{proxy}/system-one/v1/systemone"))
+            .bearer_auth(TEST_KEY)
+            .json(&json!({"model":"example-4","assets":[],"questions":{},"state":"hello"}))
+            .send()
+    };
+    Mock::given(method("POST")).and(path("/api-key/querykey"))
+        .and(body_partial_json(json!({"keyName":"peta-abc","appId":"app","ip":"127.0.0.1",
+            "token":"private","heraldToken":"herald"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"code":0,"data":{
+            "endpoint":format!("{}/gateway/",server.uri()),"apikey":"secret","tags":{"riskLevel":"low"}
+        }}))).expect(1).mount(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/gateway/v1/systemone"))
+        .and(header("Authorization", "Bearer secret"))
+        .and(header("X-App-Id", "app"))
+        .and(header("X-Peta-Key-Id", "peta-abc"))
+        .and(header("riskLevel", "low"))
+        .and(header("TypeSafe-Danger-Zone-Images", "true"))
+        .and(body_partial_json(
+            json!({"model":"Example-4","state":"hello"}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"answers":{},"extra":"secret"})),
+        )
+        .expect(3)
+        .mount(&server)
+        .await;
+    let (first, second) = tokio::join!(call(), call());
+    assert_eq!(first.unwrap().status(), 200);
+    assert_eq!(second.unwrap().status(), 200);
+    let response = call().await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"answers":{}})
+    );
+    server.verify().await;
+    server.reset().await;
+    Mock::given(path("/gateway/v1/systemone"))
+        .respond_with(ResponseTemplate::new(401))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/api-key/querykey"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"code":1,"message":"secret"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let response = call().await.unwrap();
+    assert_eq!(response.status(), 502);
+    assert!(!response.text().await.unwrap().contains("secret"));
 }

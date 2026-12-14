@@ -88,7 +88,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // 构建应用状态
-    let provider_defs = config::load_providers()?;
+    let (provider_defs, file_providers) = config::load_providers()?;
 
     // 迁移期回填：schema 迁移把旧 provider_models 行的 channel_type 置空，
     // 这里按启发式（claude/anthropic 前缀或 [1M] → anthropic 通道，否则首个 openai 通道）补上。
@@ -119,6 +119,7 @@ async fn main() -> anyhow::Result<()> {
         openai_responses_routes: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
         anthropic_routes: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
         system_one_routes: Default::default(),
+        file_providers,
         provider_defs,
         db: pool.clone(),
         client,

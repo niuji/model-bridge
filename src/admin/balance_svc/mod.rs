@@ -498,6 +498,7 @@ mod tests {
             openai_responses_routes: Arc::new(RwLock::new(HashMap::new())),
             anthropic_routes: Arc::new(RwLock::new(HashMap::new())),
             system_one_routes: Default::default(),
+            file_providers: Default::default(),
             provider_defs: defs,
             db: pool,
             client: client(),

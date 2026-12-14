@@ -15,3 +15,7 @@ export function proxyScopedPath(path: string, systemOne = false): string {
 export function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? `${fallback}：${error.message}` : fallback
 }
+
+export function iconUrl(icon: string): string {
+  return /^(https?:\/\/|data:image\/png;base64,)/i.test(icon) ? icon : `/icons/${icon}`
+}
