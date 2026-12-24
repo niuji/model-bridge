@@ -15,6 +15,8 @@ pub struct ProviderRoute {
     pub model_id: String,
     /// 显示名称
     pub model_name: String,
+    pub context_length: Option<i64>,
+    pub max_output_tokens: Option<i64>,
     pub base_url: String,
     pub api_key: String,
     pub headers: axum::http::HeaderMap,
@@ -73,6 +75,16 @@ pub struct OpenAIModelEntry {
     pub object: String,
     pub created: i64,
     pub owned_by: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_length: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_provider: Option<OpenAITopProvider>,
+}
+
+#[derive(serde::Serialize, Debug)]
+pub struct OpenAITopProvider {
+    pub max_completion_tokens: i64,
 }
 
 /// Anthropic /v1/models 响应格式
@@ -91,4 +103,8 @@ pub struct AnthropicModelEntry {
     pub entry_type: String,
     pub display_name: String,
     pub created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_input_tokens: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<i64>,
 }

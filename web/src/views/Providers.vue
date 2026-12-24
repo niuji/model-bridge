@@ -153,7 +153,7 @@
 
     <n-modal
       :show="showConfig"
-      style="width: 760px"
+      :style="{ width: systemOne ? '760px' : 'min(960px, 96vw)' }"
       preset="card"
       class="config-modal"
       :mask-closable="false"
@@ -296,16 +296,22 @@
               <span v-if="isSubscription || selectedChannelDef?.models_endpoint" class="sync-tip">从该通道 API 拉取模型并生成差异</span>
               <span v-else class="sync-tip">该通道未配置 models_endpoint，仅可手动添加</span>
             </div>
-            <div class="model-table">
+            <div class="model-table" :class="{ 'with-limits': !systemOne }">
               <div class="model-table-header mono">
                 <span>别名</span>
                 <span>上游模型 / 展示名</span>
+                <span v-if="!systemOne">上下文 (tokens)</span>
+                <span v-if="!systemOne">最大输出 (tokens)</span>
                 <span>操作</span>
               </div>
               <div class="model-list">
                 <div v-for="(m, i) in visibleModels" :key="i" class="model-row">
                   <n-input v-model:value="visibleModels[i].model_id" size="small" placeholder="例如 glm-5.2" class="mono model-id-input" />
                   <n-input v-model:value="visibleModels[i].model_name" size="small" placeholder="例如 glm-5.2 ($1.0/$3.5)" class="mono model-name-input" />
+                  <template v-if="!systemOne">
+                    <n-input-number v-model:value="m.context_length" size="small" placeholder="上下文" :min="1" :precision="0" :show-button="false" :input-props="{ 'aria-label': '上下文' }" />
+                    <n-input-number v-model:value="m.max_output_tokens" size="small" placeholder="最大输出" :min="1" :precision="0" :show-button="false" :input-props="{ 'aria-label': '最大输出' }" />
+                  </template>
                   <n-button size="small" type="error" tertiary @click="removeModelRow(i)" class="remove-btn mono">删除</n-button>
                 </div>
                 <div v-if="visibleModels.length === 0" class="model-empty">该通道还没有模型映射，点击「添加」或「同步」开始配置。</div>
@@ -329,6 +335,14 @@
       <div v-if="diffResult.added.length" class="diff-section">
         <div class="diff-group-label added"><n-checkbox :checked="allChecked(diffResult.added)" :indeterminate="someChecked(diffResult.added)" @update:checked="(v) => toggleAll(diffResult.added, v)" /><span>✚ 新增 ({{ diffResult.added.length }})</span></div>
         <div v-for="(m, i) in diffResult.added" :key="'a' + i" class="diff-row"><n-checkbox v-model:checked="diffResult.added[i].checked" /><span class="mono">{{ m.model_id }}</span></div>
+      </div>
+      <div v-if="diffResult.missing.length" class="diff-section">
+        <div class="diff-group-label added"><n-checkbox :checked="allChecked(diffResult.missing)" :indeterminate="someChecked(diffResult.missing)" @update:checked="(v) => toggleAll(diffResult.missing, v)" />补全空白容量 ({{ diffResult.missing.length }})</div>
+        <div v-for="m in diffResult.missing" :key="m.model_id" class="diff-row">
+          <n-checkbox v-model:checked="m.checked" /><span class="mono">{{ m.model_id }}</span>
+          <span v-if="m.context_length">上下文 {{ m.context_length }}</span>
+          <span v-if="m.max_output_tokens">最大输出 {{ m.max_output_tokens }}</span>
+        </div>
       </div>
       <div v-if="diffResult.removed.length" class="diff-section">
         <div class="diff-group-label removed"><n-checkbox :checked="allChecked(diffResult.removed)" :indeterminate="someChecked(diffResult.removed)" @update:checked="(v) => toggleAll(diffResult.removed, v)" /><span>✖ 删除 ({{ diffResult.removed.length }})</span></div>
@@ -383,7 +397,7 @@
 import ModelTypeTabs from '../components/ModelTypeTabs.vue'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { adminRequest, errorMessage, iconUrl } from '../api'
-import { NButton, NCheckbox, NForm, NFormItem, NInput, NModal, NSpace, NSpin, NSwitch, useMessage } from 'naive-ui'
+import { NButton, NCheckbox, NForm, NFormItem, NInput, NInputNumber, NModal, NSpace, NSpin, NSwitch, useMessage } from 'naive-ui'
 
 const props = defineProps<{ systemOne?: boolean }>()
 const message = useMessage()
@@ -398,12 +412,12 @@ interface ProviderAccess { access_type?: 'api_key' | 'subscription' | 'file'; ad
 interface ProviderSummary extends ProviderAccess { models?: Record<string, string>; console_url?: string; has_cost_api_key: boolean; id: string; name: string; icon?: string; is_enabled: boolean; channels: ChannelInfo[]; drift?: DriftSummary; usage?: UsageDef; balance?: Balance | null; config_error?: string }
 interface ChangeEntry { model_id: string; model_name: string }
 interface ChannelChange { channel_type: string; added: ChangeEntry[]; removed: ChangeEntry[] }
-interface ProviderModel { id: string; provider_id: string; channel_type: string; model_id: string; model_name: string }
+interface ProviderModel extends ModelForm { id: string; provider_id: string; channel_type: string }
 interface ProviderDetail extends ProviderAccess { workspace_id: string; has_cost_api_key: boolean; id: string; name: string; icon?: string; api_key: string; is_enabled: boolean; channels: ChannelInfo[]; models: ProviderModel[] }
-interface ModelForm { model_id: string; model_name: string }
-interface DiffItem { model_id: string; model_name: string; checked: boolean }
+interface ModelForm { model_id: string; model_name: string; context_length?: number | null; max_output_tokens?: number | null }
+interface DiffItem extends ModelForm { checked: boolean }
 interface DiffRenamed { model_id: string; local_name: string; remote_name: string; checked: boolean }
-interface DiffResult { added: DiffItem[]; removed: DiffItem[]; renamed: DiffRenamed[] }
+interface DiffResult { missing: DiffItem[]; added: DiffItem[]; removed: DiffItem[]; renamed: DiffRenamed[] }
 interface ChannelForm { channel_type: string; base_url: string; models_endpoint?: string; is_enabled: boolean }
 interface FormState { workspace_id: string; api_key: string; is_enabled: boolean; channels: ChannelForm[]; modelsByChannel: Record<string, ModelForm[]> }
 
@@ -420,7 +434,7 @@ const showSync = ref(false)
 const showCloseConfirm = ref(false)
 const showApiKey = ref(false)
 const initialSnapshot = ref('')
-const diffResult = ref<DiffResult>({ added: [], removed: [], renamed: [] })
+const diffResult = ref<DiffResult>({ added: [], removed: [], renamed: [], missing: [] })
 const showChanges = ref(false)
 const changesProvider = ref<ProviderSummary | null>(null)
 const changesData = ref<ChannelChange[]>([])
@@ -475,13 +489,13 @@ async function refreshSubscription(providerId: string, reloadModels = false) {
     if (reloadModels) {
       const models: Record<string, ModelForm[]> = {}
       for (const channel of detail.channels) models[channel.channel_type] = []
-      for (const model of detail.models) (models[model.channel_type] ||= []).push({ model_id: model.model_id, model_name: model.model_name || model.model_id })
+      for (const model of detail.models) (models[model.channel_type] ||= []).push(modelForm(model))
       form.value.modelsByChannel = models
       const baseline = JSON.parse(initialSnapshot.value)
       baseline.models = flattenModels(form.value)
       initialSnapshot.value = JSON.stringify(baseline)
       showSync.value = false
-      diffResult.value = { added: [], removed: [], renamed: [] }
+      diffResult.value = { added: [], removed: [], renamed: [], missing: [] }
     }
   }
   await loadProviders()
@@ -781,11 +795,16 @@ async function refreshBalance(p: ProviderSummary) {
   }
 }
 
-function flattenModels(state: FormState): { channel_type: string; model_id: string; model_name: string }[] {
-  const out: { channel_type: string; model_id: string; model_name: string }[] = []
+function modelForm(m: ModelForm): ModelForm {
+  return { model_id: m.model_id, model_name: m.model_name || m.model_id,
+    context_length: m.context_length ?? null, max_output_tokens: m.max_output_tokens ?? null }
+}
+
+function flattenModels(state: FormState) {
+  const out: (ModelForm & { channel_type: string })[] = []
   for (const [ct, arr] of Object.entries(state.modelsByChannel)) {
     for (const m of arr) {
-      if (m.model_id.trim()) out.push({ channel_type: ct, model_id: m.model_id.trim(), model_name: m.model_name.trim() || m.model_id.trim() })
+      if (m.model_id.trim()) out.push({ ...modelForm(m), channel_type: ct, model_id: m.model_id.trim(), model_name: m.model_name.trim() || m.model_id.trim() })
     }
   }
   out.sort((a, b) => a.channel_type.localeCompare(b.channel_type) || a.model_id.localeCompare(b.model_id))
@@ -840,7 +859,7 @@ async function openConfig(summary: ProviderSummary) {
   for (const m of p.models) {
     const ct = m.channel_type
     if (!modelsByChannel[ct]) modelsByChannel[ct] = []
-    modelsByChannel[ct].push({ model_id: m.model_id, model_name: m.model_name || m.model_id })
+    modelsByChannel[ct].push(modelForm(m))
   }
   form.value = {
     api_key: p.api_key || '',
@@ -852,13 +871,14 @@ async function openConfig(summary: ProviderSummary) {
   selectedChannel.value = p.channels[0]?.channel_type || ''
   loginNotice.value = ''
   showApiKey.value = false
-  diffResult.value = { added: [], removed: [], renamed: [] }
+  diffResult.value = { added: [], removed: [], renamed: [], missing: [] }
   initialSnapshot.value = snapshotForm(form.value)
   showConfig.value = true
 }
 
 async function fetchModels() {
   if (!editProvider.value || !selectedChannel.value) return
+  const channel = selectedChannel.value
   fetching.value = true
   try {
     const res = await adminRequest(`/providers/${editProvider.value.id}/models/query`, {
@@ -868,9 +888,10 @@ async function fetchModels() {
     })
     if (res.ok) {
       const data = await res.json()
-      const remote = (data.models || []).map((m: any) => ({ model_id: String(m.model_id), model_name: (m.model_name || String(m.model_id)).trim() }))
+      if (selectedChannel.value !== channel) return
+      const remote = (data.models || []).map(modelForm)
       diffResult.value = computeDiff(visibleModels.value, remote)
-      const total = diffResult.value.added.length + diffResult.value.removed.length + diffResult.value.renamed.length
+      const total = diffResult.value.missing.length + diffResult.value.added.length + diffResult.value.removed.length + diffResult.value.renamed.length
       if (total === 0) {
         message.info('模型列表已是最新')
       } else {
@@ -910,7 +931,7 @@ watch(showChanges, (now, prev) => {
   if (prev && !now) loadProviders()
 })
 
-function computeDiff(local: ModelForm[], remote: { model_id: string; model_name: string }[]): DiffResult {
+function computeDiff(local: ModelForm[], remote: ModelForm[]): DiffResult {
   const norm = (m: ModelForm) => m.model_name.trim() || m.model_id
   const localValid = local.filter(m => m.model_id.trim())
   const localMap = new Map<string, ModelForm>()
@@ -919,12 +940,13 @@ function computeDiff(local: ModelForm[], remote: { model_id: string; model_name:
     if (!localMap.has(k)) localMap.set(k, m)
   }
 
-  const remoteMap = new Map<string, { model_id: string; model_name: string }>()
+  const remoteMap = new Map<string, ModelForm>()
   for (const m of remote) {
     const k = normId(m.model_id)
     if (!remoteMap.has(k)) remoteMap.set(k, m)
   }
 
+  const missing: DiffItem[] = []
   const added: DiffItem[] = []
   const removed: DiffItem[] = []
   const renamed: DiffRenamed[] = []
@@ -933,8 +955,15 @@ function computeDiff(local: ModelForm[], remote: { model_id: string; model_name:
     const k = normId(r.model_id)
     const l = localMap.get(k)
     if (!l) {
-      added.push({ model_id: r.model_id, model_name: r.model_name, checked: true })
-    } else if (norm(l) !== r.model_name) {
+      added.push({ ...r, checked: true })
+      continue
+    }
+    const context_length = l.context_length == null ? r.context_length : null
+    const max_output_tokens = l.max_output_tokens == null ? r.max_output_tokens : null
+    if (!props.systemOne && (context_length || max_output_tokens)) {
+      missing.push({ ...r, context_length, max_output_tokens, checked: false })
+    }
+    if (norm(l) !== r.model_name) {
       renamed.push({ model_id: r.model_id, local_name: norm(l), remote_name: r.model_name, checked: false })
     }
   }
@@ -946,12 +975,13 @@ function computeDiff(local: ModelForm[], remote: { model_id: string; model_name:
     }
   }
 
-  return { added, removed, renamed }
+  return { added, removed, renamed, missing }
 }
 
 function applyDiff() {
   const local = visibleModels.value
   const removedKeys = new Set(diffResult.value.removed.filter(r => r.checked).map(r => normId(r.model_id)))
+  const fills = new Map(diffResult.value.missing.filter(m => m.checked).map(m => [normId(m.model_id), m]))
   const renamedMap = new Map(diffResult.value.renamed.map(r => [normId(r.model_id), r]))
   const result: ModelForm[] = []
 
@@ -967,9 +997,14 @@ function applyDiff() {
       removedCount++
       continue
     }
+    const fill = fills.get(k)
+    if (fill) {
+      l.context_length ??= fill.context_length
+      l.max_output_tokens ??= fill.max_output_tokens
+    }
     const renamed = renamedMap.get(k)
     if (renamed && renamed.checked) {
-      result.push({ model_id: l.model_id, model_name: renamed.remote_name })
+      result.push({ ...l, model_name: renamed.remote_name })
       renamedCount++
     } else {
       result.push(l)
@@ -979,14 +1014,14 @@ function applyDiff() {
   let addedCount = 0
   for (const added of diffResult.value.added) {
     if (added.checked) {
-      result.push({ model_id: added.model_id, model_name: added.model_name })
+      result.push(modelForm(added))
       addedCount++
     }
   }
 
   form.value.modelsByChannel[selectedChannel.value] = result
   showSync.value = false
-  message.success(`已应用 ${addedCount + removedCount + renamedCount} 项变更`)
+  message.success(`已应用 ${addedCount + removedCount + renamedCount + fills.size} 项变更`)
 }
 
 function allChecked(arr: { checked: boolean }[]): boolean { return arr.length > 0 && arr.every(m => m.checked) }
@@ -1046,7 +1081,7 @@ async function quickToggle(p: ProviderSummary, enabled: boolean) {
       ...(detail.access_type !== 'subscription' ? { api_key: detail.api_key || '' } : {}),
       is_enabled: enabled,
       channels: detail.channels.map((c: ChannelInfo) => ({ channel_type: c.channel_type, base_url: c.base_url, is_enabled: c.is_enabled })),
-      models: (detail.models || []).map((m: any) => ({ channel_type: m.channel_type, model_id: m.model_id, model_name: m.model_name || m.model_id }))
+      models: (detail.models || []).map((m: any) => ({ channel_type: m.channel_type, ...modelForm(m) }))
     }
     await adminRequest(`/providers/${p.id}`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -1199,6 +1234,11 @@ onMounted(() => {
 .model-table-header { display: grid; grid-template-columns: 180px minmax(0, 1fr) 76px; gap: 8px; padding: 10px 12px; background: var(--mb-surface-inset); color: var(--mb-text-3); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
 .model-list { max-height: 280px; overflow-y: auto; padding: 8px; }
 .model-row { display: grid; grid-template-columns: 180px minmax(0, 1fr) 76px; gap: 8px; align-items: center; margin-bottom: 8px; }
+@media (min-width: 781px) {
+  .with-limits .model-table-header, .with-limits .model-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 120px 130px 60px;
+  }
+}
 .model-row:last-child { margin-bottom: 0; }
 .model-id-input { width: 100%; flex-shrink: 0; }
 .model-name-input { flex: 1; }
@@ -1297,7 +1337,7 @@ onMounted(() => {
     grid-template-columns: 1fr;
   }
 
-  .model-table-header span:last-child {
+  .model-table-header {
     display: none;
   }
 

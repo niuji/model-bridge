@@ -510,7 +510,7 @@ impl SubscriptionService {
             .bind(access).bind(refresh).bind(expiry(&data)?).bind(random()).bind(now()).bind(provider_id).bind(row.version).execute(&self.db).await?;
         self.decode(self.stored(provider_id).await?)
     }
-    pub async fn models(&self, provider_id: &str) -> Result<Vec<(String, String)>> {
+    pub async fn models(&self, provider_id: &str) -> Result<Vec<crate::db::models::DiscoveredModel>> {
         let mut credentials = self.credentials(provider_id).await?;
         for attempt in 0..2 {
             let response = self
@@ -590,17 +590,14 @@ mod tests {
     }
     #[test]
     fn catalog_uses_subscription_visibility_not_platform_api_support() {
-        let data = serde_json::json!({"models":[{"slug":"visible","display_name":"Visible","visibility":"list","supported_in_api":true},{"slug":"hidden","visibility":"hide"},{"slug":"subscription-only","supported_in_api":false},{"slug":"picker-hidden","show_in_picker":false}]});
-        assert_eq!(
-            super::parse_models(data).unwrap(),
-            vec![
-                (
-                    "subscription-only".to_string(),
-                    "subscription-only".to_string()
-                ),
-                ("visible".to_string(), "Visible".to_string())
-            ]
-        );
+        let data = serde_json::json!({"models":[{"slug":"visible","display_name":"Visible","context_window":128000,"visibility":"list","supported_in_api":true},{"slug":"hidden","visibility":"hide"},{"slug":"subscription-only","supported_in_api":false},{"slug":"picker-hidden","show_in_picker":false}]});
+        let models = super::parse_models(data).unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].model_id, "subscription-only");
+        assert_eq!(models[0].model_name, "subscription-only");
+        assert_eq!(models[1].model_id, "visible");
+        assert_eq!(models[1].model_name, "Visible");
+        assert_eq!(models[1].context_length, Some(128000));
     }
 }
 

@@ -36,6 +36,17 @@ pub struct ProviderModel {
     pub channel_type: String,
     pub model_id: String,
     pub model_name: String,
+    pub context_length: Option<i64>,
+    pub max_output_tokens: Option<i64>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct UpdateProviderModel {
+    pub channel_type: String,
+    pub model_id: String,
+    pub model_name: String,
+    pub context_length: Option<i64>,
+    pub max_output_tokens: Option<i64>,
 }
 
 /// 合并后的 Provider 详情（配置定义 + 用户覆盖）
@@ -118,6 +129,44 @@ pub struct UsageRecord {
     pub error_msg: Option<String>,
     pub client: Option<String>,
     pub created_at: NaiveDateTime,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DiscoveredModel {
+    pub model_id: String,
+    pub model_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_length: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<i64>,
+}
+
+impl DiscoveredModel {
+    pub fn new(id: &str, name: &str, model: &serde_json::Value) -> Self {
+        let capacity = |values: &[&serde_json::Value]| {
+            values.iter().find_map(|value| value.as_i64().filter(|n| *n > 0))
+        };
+        Self {
+            model_id: id.into(),
+            model_name: name.into(),
+            context_length: capacity(&[
+                &model["contextWindow"],
+                &model["context_window"],
+                &model["context_length"],
+                &model["max_input_tokens"],
+                &model["limit"]["context"],
+                &model["top_provider"]["context_length"],
+            ]),
+            max_output_tokens: capacity(&[
+                &model["maxOutputTokens"],
+                &model["max_output_tokens"],
+                &model["maxTokens"],
+                &model["max_tokens"],
+                &model["limit"]["output"],
+                &model["top_provider"]["max_completion_tokens"],
+            ]),
+        }
+    }
 }
 
 /// 上游快照中的一行（FromRow，仅取 diff 所需列）

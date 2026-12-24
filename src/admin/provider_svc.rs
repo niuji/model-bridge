@@ -6,7 +6,7 @@ use crate::config::{AccessType, ChannelDef, ProviderDef};
 use crate::db::models::{
     BalanceRow, BalanceSummary, ChannelDetail, ChannelDrift, DriftSummary, ModelEntry,
     ProviderChannelConfigRow, ProviderConfigRow, ProviderDetail, ProviderModel, ProviderSettings,
-    ProviderSummary, UpstreamModelRow,
+    DiscoveredModel, ProviderSummary, UpdateProviderModel, UpstreamModelRow,
 };
 use crate::state::{AppState, ProviderRoute};
 
@@ -111,7 +111,7 @@ pub async fn get_provider(
     let mut channels = merge_channels(&def.channels, &channel_configs);
 
     let models = sqlx::query_as::<_, ProviderModel>(
-        "SELECT id, provider_id, channel_type, model_id, model_name FROM provider_models WHERE provider_id = ? ORDER BY model_id",
+        "SELECT id, provider_id, channel_type, model_id, model_name, context_length, max_output_tokens FROM provider_models WHERE provider_id = ? ORDER BY model_id",
     )
     .bind(id)
     .fetch_all(pool)
@@ -176,6 +176,8 @@ pub async fn refresh_routes(state: &Arc<AppState>) -> anyhow::Result<()> {
                 channel_type: def.channels[0].channel_type.clone(),
                 model_id: id.clone(),
                 model_name: name.clone(),
+                context_length: None,
+                max_output_tokens: None,
             }).collect();
             loaded.push(LoadedProvider {
                 def,
@@ -199,7 +201,7 @@ pub async fn refresh_routes(state: &Arc<AppState>) -> anyhow::Result<()> {
         let channel_configs = get_channel_configs(&state.db, &def.id).await?;
         let mut channels = merge_channels(&def.channels, &channel_configs);
         let models = sqlx::query_as::<_, ProviderModel>(
-            "SELECT id, provider_id, channel_type, model_id, model_name FROM provider_models WHERE provider_id = ?",
+            "SELECT id, provider_id, channel_type, model_id, model_name, context_length, max_output_tokens FROM provider_models WHERE provider_id = ?",
         )
         .bind(&def.id)
         .fetch_all(&state.db)
@@ -315,6 +317,8 @@ pub async fn refresh_routes(state: &Arc<AppState>) -> anyhow::Result<()> {
                     provider_name: def.name.clone(),
                     model_id: model.model_id.clone(),
                     model_name: model.model_name.clone(),
+                    context_length: model.context_length,
+                    max_output_tokens: model.max_output_tokens,
                     base_url: ch.base_url.clone(),
                     api_key: api_key.clone(),
                     headers: headers.clone(),
@@ -400,6 +404,8 @@ pub async fn refresh_routes(state: &Arc<AppState>) -> anyhow::Result<()> {
                     provider_name: def.name.clone(),
                     model_id: model.model_id.clone(),
                     model_name: model.model_name.clone(),
+                    context_length: model.context_length,
+                    max_output_tokens: model.max_output_tokens,
                     base_url: ch.base_url.clone(),
                     api_key: api_key.clone(),
                     headers: headers.clone(),
@@ -467,7 +473,18 @@ pub async fn refresh_routes(state: &Arc<AppState>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 更新 provider 用户配置（api_key, is_enabled, channels, models）
+#[cfg(test)]
+fn test_models(models: &[(String, String, String)]) -> Vec<UpdateProviderModel> {
+    models.iter().map(|(channel, id, name)| UpdateProviderModel {
+        channel_type: channel.clone(),
+        model_id: id.clone(),
+        model_name: name.clone(),
+        context_length: None,
+        max_output_tokens: None,
+    }).collect()
+}
+
+#[cfg(test)]
 pub async fn update_provider(
     pool: &SqlitePool,
     id: &str,
@@ -477,18 +494,19 @@ pub async fn update_provider(
     models: &[(String, String, String)], // (channel_type, model_id, model_name)
     settings: &ProviderSettings,
 ) -> anyhow::Result<()> {
-    update_provider_inner(
+    save_provider(
         pool,
         id,
         Some(api_key),
         is_enabled,
         channels,
-        models,
+        &test_models(models),
         settings,
     )
     .await
 }
 
+#[cfg(test)]
 pub async fn update_subscription_provider(
     pool: &SqlitePool,
     id: &str,
@@ -496,25 +514,25 @@ pub async fn update_subscription_provider(
     channels: &[(String, bool)],
     models: &[(String, String, String)],
 ) -> anyhow::Result<()> {
-    update_provider_inner(
+    save_provider(
         pool,
         id,
         None,
         is_enabled,
         channels,
-        models,
+        &test_models(models),
         &ProviderSettings::default(),
     )
     .await
 }
 
-async fn update_provider_inner(
+pub async fn save_provider(
     pool: &SqlitePool,
     id: &str,
     api_key: Option<&str>,
     is_enabled: bool,
     channels: &[(String, bool)],         // (channel_type, is_enabled)
-    models: &[(String, String, String)], // (channel_type, model_id, model_name)
+    models: &[UpdateProviderModel],
     settings: &ProviderSettings,
 ) -> anyhow::Result<()> {
     let workspace_id = settings.workspace_id.as_deref().map(str::trim);
@@ -570,19 +588,21 @@ async fn update_provider_inner(
         .execute(&mut *tx)
         .await?;
 
-    for (channel_type, model_id, model_name) in models {
+    for UpdateProviderModel { channel_type, model_id, model_name, context_length, max_output_tokens } in models {
         if model_id.is_empty() {
             continue;
         }
         let mid = uuid::Uuid::new_v4().to_string();
         sqlx::query(
-            "INSERT INTO provider_models (id, provider_id, channel_type, model_id, model_name) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO provider_models (id, provider_id, channel_type, model_id, model_name, context_length, max_output_tokens) VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&mid)
         .bind(id)
         .bind(channel_type)
         .bind(model_id)
         .bind(model_name)
+        .bind(context_length)
+        .bind(max_output_tokens)
         .execute(&mut *tx)
         .await?;
     }
@@ -598,7 +618,7 @@ pub async fn fetch_models_from_api(
     provider_id: &str,
     channel_type: &str,
     ui_api_key: &str,
-) -> anyhow::Result<Vec<(String, String)>> {
+) -> anyhow::Result<Vec<DiscoveredModel>> {
     let Some(def) = defs.iter().find(|d| d.id == provider_id) else {
         anyhow::bail!("provider not found");
     };
@@ -663,10 +683,10 @@ pub async fn fetch_models_from_api(
                 .filter(|id| !id.is_empty())
                 .ok_or_else(|| anyhow::anyhow!("missing model id"))?;
             if seen_models.insert(id.to_string()) {
-                models.push((
-                    id.to_string(),
-                    model[label_field].as_str().unwrap_or(id).to_string(),
-                ));
+                let name = model[label_field].as_str()
+                    .or_else(|| model["name"].as_str())
+                    .unwrap_or(id);
+                models.push(DiscoveredModel::new(id, name, model));
             }
         }
         // 兼容不返回分页字段的 Anthropic-compatible 上游；只在明确有下一页时继续。
@@ -757,13 +777,10 @@ mod anthropic_model_tests {
         )
         .await
         .unwrap();
-        assert_eq!(
-            models,
-            vec![
-                ("claude-a".into(), "A".into()),
-                ("claude-b".into(), "B".into())
-            ]
-        );
+        assert_eq!(serde_json::to_value(models).unwrap(), json!([
+            {"model_id":"claude-a","model_name":"A"},
+            {"model_id":"claude-b","model_name":"B"}
+        ]));
     }
 
     #[tokio::test]
@@ -1119,7 +1136,7 @@ async fn replace_upstream_snapshot(
     pool: &SqlitePool,
     provider_id: &str,
     channel_type: &str,
-    models: &[(String, String)],
+    models: &[DiscoveredModel],
     expected_account_id: Option<&str>,
 ) -> anyhow::Result<()> {
     // Account validation and replacement share the write lock so a completed
@@ -1141,11 +1158,11 @@ async fn replace_upstream_snapshot(
     }
     sqlx::query("DELETE FROM upstream_models WHERE provider_id = ? AND channel_type = ?")
         .bind(provider_id).bind(channel_type).execute(&mut *tx).await?;
-    for (id, name) in models {
+    for model in models {
         sqlx::query(
             "INSERT INTO upstream_models (provider_id, channel_type, model_id, model_name) VALUES (?, ?, ?, ?)",
         )
-        .bind(provider_id).bind(channel_type).bind(id).bind(name)
+        .bind(provider_id).bind(channel_type).bind(&model.model_id).bind(&model.model_name)
         .execute(&mut *tx).await?;
     }
     tx.commit().await?;
@@ -1378,9 +1395,9 @@ mod drift_tests {
         let pool = mempool().await;
         sqlx::query("INSERT INTO provider_subscription_accounts VALUES ('p','new-account',NULL,'encrypted','encrypted',9999999999,'version','authorized',0)")
             .execute(&pool).await.unwrap();
-        let current = vec![("new-model".into(), "New model".into())];
+        let current = vec![DiscoveredModel::new("new-model", "New model", &serde_json::Value::Null)];
         replace_upstream_snapshot(&pool, "p", "openai_responses", &current, Some("new-account")).await.unwrap();
-        let stale = vec![("old-model".into(), "Old model".into())];
+        let stale = vec![DiscoveredModel::new("old-model", "Old model", &serde_json::Value::Null)];
         replace_upstream_snapshot(&pool, "p", "openai_responses", &stale, Some("old-account")).await.unwrap();
         let models: Vec<String> = sqlx::query_scalar("SELECT model_id FROM upstream_models WHERE provider_id='p'").fetch_all(&pool).await.unwrap();
         assert_eq!(models, ["new-model"]);

@@ -109,6 +109,15 @@ pub async fn run_migrations(pool: &SqlitePool) -> anyhow::Result<()> {
         tracing::info!("provider_models unique migrated to (provider_id, channel_type, model_id)");
     }
 
+    let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('provider_models')")
+        .fetch_all(pool).await?;
+    for column in ["context_length", "max_output_tokens"] {
+        if !columns.iter().any(|name| name == column) {
+            sqlx::query(&format!("ALTER TABLE provider_models ADD COLUMN {column} INTEGER"))
+                .execute(pool).await?;
+        }
+    }
+
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS api_keys (
@@ -211,7 +220,7 @@ pub async fn run_migrations(pool: &SqlitePool) -> anyhow::Result<()> {
     .execute(pool)
     .await?;
 
-    // baseline：上次打开"变更"弹窗时落地的上游快照（结构与 upstream_models 一致，无 last_seen_at）。
+    // 变更弹窗只比较模型身份和名称，容量变化不计入新增或移除。
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS upstream_models_seen (

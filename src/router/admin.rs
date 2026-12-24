@@ -84,12 +84,7 @@ pub struct UpdateProviderChannel {
     pub is_enabled: bool,
 }
 
-#[derive(Deserialize)]
-pub struct UpdateProviderModel {
-    pub channel_type: String,
-    pub model_id: String,
-    pub model_name: String,
-}
+pub use crate::db::models::UpdateProviderModel;
 
 #[derive(Deserialize)]
 pub struct UpdateProviderRequest {
@@ -145,17 +140,15 @@ pub async fn update_provider(
         .map(|c| (c.channel_type, c.is_enabled))
         .collect();
 
-    let models: Vec<(String, String, String)> = req
-        .models
-        .into_iter()
-        .map(|m| (m.channel_type, m.model_id, m.model_name))
-        .collect();
-
-    let result = if def.access_type == crate::config::AccessType::Subscription {
-        provider_svc::update_subscription_provider(&state.db, &id, req.is_enabled, &channels, &models).await
-    } else {
-        provider_svc::update_provider(&state.db, &id, &req.api_key, req.is_enabled, &channels, &models, &req.settings).await
-    };
+    if req.models.iter().any(|model| {
+        model.context_length.is_some_and(|n| n <= 0) || model.max_output_tokens.is_some_and(|n| n <= 0)
+    }) {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error":"模型容量必须是正整数"}))).into_response();
+    }
+    let api_key = (def.access_type != crate::config::AccessType::Subscription).then_some(req.api_key.as_str());
+    let result = provider_svc::save_provider(
+        &state.db, &id, api_key, req.is_enabled, &channels, &req.models, &req.settings,
+    ).await;
     match result
     {
         Ok(()) => {
@@ -224,15 +217,7 @@ pub async fn fetch_provider_models(
     )
     .await
     {
-        Ok(models) => {
-            let result: Vec<serde_json::Value> = models
-                .into_iter()
-                .map(|(model_id, model_name)| {
-                    serde_json::json!({ "model_id": model_id, "model_name": model_name })
-                })
-                .collect();
-            Json(serde_json::json!({ "models": result })).into_response()
-        }
+        Ok(models) => Json(serde_json::json!({ "models": models })).into_response(),
         Err(e) => (
             StatusCode::BAD_GATEWAY,
             Json(serde_json::json!({"error": e.to_string()})),

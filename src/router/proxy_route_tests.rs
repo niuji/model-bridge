@@ -133,6 +133,8 @@ fn route(model_id: &str, base_url: &str) -> ProviderRoute {
         provider_name: "Prov".into(),
         model_id: model_id.into(),
         model_name: model_id.into(),
+        context_length: None,
+        max_output_tokens: None,
         base_url: base_url.into(),
         api_key: UPSTREAM_KEY.into(),
         headers: Default::default(),
@@ -1759,6 +1761,8 @@ async fn provider_save_reports_route_refresh_failure() {
                 channel_type: "openai_chat".into(),
                 model_id: "p".into(),
                 model_name: "p".into(),
+                context_length: None,
+                max_output_tokens: None,
             }],
         }),
     )
@@ -2428,7 +2432,7 @@ async fn system_one_routes_decisions_and_records_usage() {
     let models = crate::admin::provider_svc::fetch_models_from_api(
         &state.client, &state.provider_defs, "ark-test", "system_one", UPSTREAM_KEY,
     ).await.unwrap();
-    assert_eq!(models, [("decision".into(), "Decision".into())]);
+    assert_eq!(serde_json::to_value(models).unwrap(), serde_json::json!([{"model_id":"decision","model_name":"Decision"}]));
     update_provider(&state.db, "ark-test", UPSTREAM_KEY, true,
         &[("system_one".into(), true)],
         &[("system_one".into(), "decision".into(), "Decision".into())],
@@ -2715,4 +2719,131 @@ async fn peta_native_exchange_and_errors() {
     let response = call().await.unwrap();
     assert_eq!(response.status(), 502);
     assert!(!response.text().await.unwrap().contains("secret"));
+}
+
+#[tokio::test]
+async fn model_lists_publish_saved_limits_after_upstream_changes() {
+    use serde_json::json;
+    let server = MockServer::start().await;
+    let mut defs = vec![];
+    let mut channels = vec![];
+    use axum::response::IntoResponse;
+    for (channel, entry) in [
+        (
+            "openai_chat",
+            json!({"id":"shared","name":"Chat","context_length":128000,"top_provider":{"max_completion_tokens":4096}}),
+        ),
+        (
+            "openai_responses",
+            json!({"id":"shared","context_window":32000,"max_output_tokens":0}),
+        ),
+        (
+            "anthropic",
+            json!({"id":"shared","max_input_tokens":200000,"max_tokens":8192}),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/{channel}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[entry]})))
+            .mount(&server)
+            .await;
+        defs.push(json!({"type":channel,"base_url":server.uri(),"models_endpoint":format!("{}/{channel}",server.uri())}));
+        channels.push(json!({"channel_type":channel,"is_enabled":true}));
+    }
+    let state = build_state_with_defs(
+        serde_json::from_value(json!([{
+            "id":"prov","name":"Prov","channels":defs
+        }]))
+        .unwrap(),
+    )
+    .await;
+    let mut models = vec![];
+    for ch in &channels {
+        let channel = ch["channel_type"].as_str().unwrap();
+        let found = crate::admin::provider_svc::fetch_models_from_api(
+            &state.client,
+            &state.provider_defs,
+            "prov",
+            channel,
+            UPSTREAM_KEY,
+        )
+        .await
+        .unwrap();
+        let mut model = serde_json::to_value(&found[0]).unwrap();
+        model["channel_type"] = json!(channel);
+        model["model_name"] = json!("My model");
+        if channel == "openai_chat" {
+            assert_eq!(model["context_length"], 128000);
+            model["context_length"] = json!(64000);
+        }
+        models.push(model);
+    }
+    let request = serde_json::from_value(json!({
+        "api_key":UPSTREAM_KEY,"is_enabled":true,"channels":channels,"models":models
+    }))
+    .unwrap();
+    let response = crate::router::admin::update_provider(
+        axum::extract::State(state.clone()),
+        axum::extract::Path("prov".into()),
+        axum::Json(request),
+    )
+    .await
+    .into_response();
+    assert_eq!(response.status(), 200);
+    let body: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 16384)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let chat = body["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["channel_type"] == "openai_chat")
+        .unwrap();
+    assert_eq!(chat["context_length"], 64000);
+    refresh_routes(&state).await.unwrap();
+    crate::admin::provider_svc::probe_upstream_models(&state)
+        .await
+        .unwrap();
+    refresh_routes(&state).await.unwrap();
+    let base = spawn_proxy(state).await;
+    for (endpoint, context) in [
+        ("openai-chat", 64000),
+        ("openai-responses", 32000),
+        ("anthropic", 200000),
+    ] {
+        let body: serde_json::Value = http()
+            .get(format!("{base}/{endpoint}/v1/models"))
+            .bearer_auth(TEST_KEY)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let model = &body["data"][0];
+        assert_eq!(
+            model["id"],
+            if endpoint == "anthropic" {
+                "claude-shared"
+            } else {
+                "shared"
+            }
+        );
+        if endpoint == "anthropic" {
+            assert_eq!(model["max_input_tokens"], context);
+            assert_eq!(model["max_tokens"], 8192);
+            assert!(model.get("context_length").is_none());
+        } else {
+            assert_eq!(model["name"], "My model");
+            assert_eq!(model["context_length"], context);
+            if endpoint == "openai-chat" {
+                assert_eq!(model["top_provider"]["max_completion_tokens"], 4096);
+            } else {
+                assert!(model.get("top_provider").is_none());
+            }
+        }
+    }
 }

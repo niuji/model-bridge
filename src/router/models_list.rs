@@ -1,8 +1,9 @@
 use axum::response::{IntoResponse, Response};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::state::{
-    AnthropicModelEntry, AnthropicModelsList, AppState, OpenAIModelEntry, OpenAIModelsList,
+    AnthropicModelEntry, AnthropicModelsList, AppState, OpenAIModelEntry, OpenAIModelsList, OpenAITopProvider, ProviderRoute,
 };
 
 fn anthropic_model_id(key: &str, model_id: &str) -> String {
@@ -90,10 +91,8 @@ pub async fn get_system_one_models(
 }
 
 async fn openai_models_list(
-    routes_lock: &Arc<
-        tokio::sync::RwLock<std::collections::HashMap<String, crate::state::ProviderRoute>>,
-    >,
-    log_path: &str,
+    routes_lock: &tokio::sync::RwLock<HashMap<String, ProviderRoute>>,
+    channel: &str,
 ) -> Response {
     let routes = routes_lock.read().await;
     let mut models: Vec<OpenAIModelEntry> = Vec::with_capacity(routes.len());
@@ -105,6 +104,13 @@ async fn openai_models_list(
             object: "model".to_string(),
             created: 0,
             owned_by: route.provider_name.clone(),
+            name: route.model_name.clone(),
+            context_length: route.context_length,
+            top_provider: route
+                .max_output_tokens
+                .map(|max_completion_tokens| OpenAITopProvider {
+                    max_completion_tokens,
+                }),
         });
     }
 
@@ -112,7 +118,7 @@ async fn openai_models_list(
     models.sort_by(|a, b| a.id.cmp(&b.id));
     models.dedup_by(|a, b| a.id == b.id);
 
-    tracing::debug!("GET {} → {} models: {:?}", log_path, models.len(), models);
+    tracing::debug!("{} → {} models: {:?}", channel, models.len(), models);
 
     axum::Json(OpenAIModelsList {
         object: "list".to_string(),
@@ -122,15 +128,11 @@ async fn openai_models_list(
 }
 
 pub async fn get_openai_chat_models(state: Arc<AppState>) -> Response {
-    openai_models_list(&state.openai_chat_routes, "/openai-chat/v1/models").await
+    openai_models_list(&state.openai_chat_routes, "openai_chat").await
 }
 
 pub async fn get_openai_responses_models(state: Arc<AppState>) -> Response {
-    openai_models_list(
-        &state.openai_responses_routes,
-        "/openai-responses/v1/models",
-    )
-    .await
+    openai_models_list(&state.openai_responses_routes, "openai_responses").await
 }
 
 pub async fn get_anthropic_models(state: Arc<AppState>) -> Response {
@@ -149,6 +151,8 @@ pub async fn get_anthropic_models(state: Arc<AppState>) -> Response {
             // 非冲突模型是纯 model_name。仅展示用，不影响路由 key（id）与上游转发（route.model_id）
             display_name: route.model_name.clone(),
             created_at: String::new(),
+            max_input_tokens: route.context_length,
+            max_tokens: route.max_output_tokens,
         });
     }
 

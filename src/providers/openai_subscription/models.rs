@@ -1,7 +1,8 @@
+use crate::db::models::DiscoveredModel;
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 
-pub(super) fn parse_models(data: Value) -> Result<Vec<(String, String)>> {
+pub(super) fn parse_models(data: Value) -> Result<Vec<DiscoveredModel>> {
     let models = data
         .get("models")
         .and_then(Value::as_array)
@@ -25,9 +26,13 @@ pub(super) fn parse_models(data: Value) -> Result<Vec<(String, String)>> {
             .get("display_name")
             .and_then(Value::as_str)
             .unwrap_or(id);
-        result.push((id.to_owned(), name.to_owned()));
+        result.push(DiscoveredModel::new(id, name, model));
     }
-    result.sort();
-    result.dedup_by(|a, b| a.0 == b.0);
+    result.sort_by(|a, b| {
+        a.model_id
+            .cmp(&b.model_id)
+            .then(a.model_name.cmp(&b.model_name))
+    });
+    result.dedup_by(|a, b| a.model_id == b.model_id);
     Ok(result)
 }

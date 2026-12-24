@@ -289,7 +289,7 @@ pub async fn models(
         .await
     };
     match result {
-        Ok(models) => Json(json!({"models":models.into_iter().map(|(id,name)|json!({"model_id":id,"model_name":name})).collect::<Vec<_>>()})).into_response(),
+        Ok(models) => Json(json!({"models": models})).into_response(),
         Err(e) => error(StatusCode::BAD_GATEWAY, &crate::crypto::credential_error_message(&e).unwrap_or_else(|| "model discovery failed; check account authentication and upstream connectivity".into())),
     }
 }
