@@ -24,7 +24,7 @@ A self-hosted model gateway with two proxies. The **LLM proxy** routes OpenAI Ch
 
 The admin server runs on loopback port `10020` by default. Each protocol channel has its own model route table. Existing client keys are scoped to LLM. Issue a key from the System One section to call decision endpoints.
 
-Both OpenAI `/v1/models` endpoints include the configured display `name` and report `context_length` and `top_provider.max_completion_tokens` when known. The Anthropic endpoint reports `max_input_tokens` and `max_tokens`. Sync in the provider editor pre-fills limits for new models. For existing models, select missing limits to import them. Edit or clear either value and save to publish it. Background probes never overwrite the saved values.
+Both OpenAI `/v1/models` endpoints include the configured display `name` and report `context_length` and `top_provider.max_completion_tokens` when known. The Anthropic endpoint reports `max_input_tokens` and `max_tokens`. Sync in the provider editor pre-fills limits for new models. For existing models, sync shows missing limits and changes to saved values. Each changed limit requires explicit selection. Edit or clear either value and save to publish it. Background probes never overwrite the saved values.
 
 ## Quick start
 

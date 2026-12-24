@@ -331,26 +331,38 @@
       </template>
     </n-modal>
 
-    <n-modal v-model:show="showSync" title="同步差异" style="width: 520px" preset="card" class="sync-modal">
-      <div v-if="diffResult.added.length" class="diff-section">
-        <div class="diff-group-label added"><n-checkbox :checked="allChecked(diffResult.added)" :indeterminate="someChecked(diffResult.added)" @update:checked="(v) => toggleAll(diffResult.added, v)" /><span>✚ 新增 ({{ diffResult.added.length }})</span></div>
-        <div v-for="(m, i) in diffResult.added" :key="'a' + i" class="diff-row"><n-checkbox v-model:checked="diffResult.added[i].checked" /><span class="mono">{{ m.model_id }}</span></div>
+    <n-modal v-model:show="showSync" title="同步差异" style="width: min(660px, 96vw)" preset="card" class="sync-modal">
+      <div v-if="diffResult.added.length" class="diff-section added-models" :class="{ 'with-capacity': !systemOne }">
+        <div class="diff-group-label added">
+          <n-checkbox :checked="allChecked(diffResult.added)" :indeterminate="someChecked(diffResult.added)" @update:checked="(v) => toggleAll(diffResult.added, v)" />
+          <span>新增 ({{ diffResult.added.length }})</span>
+          <template v-if="!systemOne">
+            <span class="capacity">上下文</span>
+            <span class="capacity">最大输出</span>
+          </template>
+        </div>
+        <div v-for="m in diffResult.added" :key="m.model_id" class="diff-row">
+          <n-checkbox v-model:checked="m.checked" />
+          <span class="mono added-id" :title="m.model_id">{{ m.model_id }}</span>
+          <template v-if="!systemOne">
+            <span class="capacity" :class="{ unknown: m.context_length == null }">{{ m.context_length?.toLocaleString('en-US') ?? '未提供' }}</span>
+            <span class="capacity" :class="{ unknown: m.max_output_tokens == null }">{{ m.max_output_tokens?.toLocaleString('en-US') ?? '未提供' }}</span>
+          </template>
+        </div>
       </div>
-      <div v-if="diffResult.missing.length" class="diff-section">
-        <div class="diff-group-label added"><n-checkbox :checked="allChecked(diffResult.missing)" :indeterminate="someChecked(diffResult.missing)" @update:checked="(v) => toggleAll(diffResult.missing, v)" />补全空白容量 ({{ diffResult.missing.length }})</div>
-        <div v-for="m in diffResult.missing" :key="m.model_id" class="diff-row">
-          <n-checkbox v-model:checked="m.checked" /><span class="mono">{{ m.model_id }}</span>
-          <span v-if="m.context_length">上下文 {{ m.context_length }}</span>
-          <span v-if="m.max_output_tokens">最大输出 {{ m.max_output_tokens }}</span>
+      <div v-if="diffResult.changed.length" class="diff-section">
+        <div class="diff-group-label changed">
+          <n-checkbox :checked="allChecked(diffResult.changed)" :indeterminate="someChecked(diffResult.changed)" @update:checked="(v) => toggleAll(diffResult.changed, v)" />
+          <span>变更 ({{ diffResult.changed.length }})</span>
+        </div>
+        <div v-for="item in diffResult.changed" :key="item.model_id + ':' + item.field" class="diff-row">
+          <n-checkbox v-model:checked="item.checked" />
+          <span class="mono model-change">{{ item.model_id }} · {{ fieldLabels[item.field] }} {{ item.before ?? '未设置' }} → {{ item.after }}</span>
         </div>
       </div>
       <div v-if="diffResult.removed.length" class="diff-section">
         <div class="diff-group-label removed"><n-checkbox :checked="allChecked(diffResult.removed)" :indeterminate="someChecked(diffResult.removed)" @update:checked="(v) => toggleAll(diffResult.removed, v)" /><span>✖ 删除 ({{ diffResult.removed.length }})</span></div>
         <div v-for="(m, i) in diffResult.removed" :key="'r' + i" class="diff-row"><n-checkbox v-model:checked="diffResult.removed[i].checked" /><span class="mono">{{ m.model_name }}</span></div>
-      </div>
-      <div v-if="diffResult.renamed.length" class="diff-section">
-        <div class="diff-group-label renamed"><n-checkbox :checked="allChecked(diffResult.renamed)" :indeterminate="someChecked(diffResult.renamed)" @update:checked="(v) => toggleAll(diffResult.renamed, v)" /><span>✎ 改名 ({{ diffResult.renamed.length }})</span></div>
-        <div v-for="(m, i) in diffResult.renamed" :key="'n' + i" class="diff-row"><n-checkbox v-model:checked="diffResult.renamed[i].checked" /><span class="mono">{{ m.local_name }} → {{ m.remote_name }}</span></div>
       </div>
       <template #footer><n-space justify="end"><n-button @click="showSync = false">取消</n-button><n-button type="primary" @click="applyDiff">应用选中</n-button></n-space></template>
     </n-modal>
@@ -394,6 +406,7 @@
 </template>
 
 <script setup lang="ts">
+import { fieldLabels, modelChanges, type ModelChange, type ModelForm } from '../utils/modelChanges'
 import ModelTypeTabs from '../components/ModelTypeTabs.vue'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { adminRequest, errorMessage, iconUrl } from '../api'
@@ -414,10 +427,8 @@ interface ChangeEntry { model_id: string; model_name: string }
 interface ChannelChange { channel_type: string; added: ChangeEntry[]; removed: ChangeEntry[] }
 interface ProviderModel extends ModelForm { id: string; provider_id: string; channel_type: string }
 interface ProviderDetail extends ProviderAccess { workspace_id: string; has_cost_api_key: boolean; id: string; name: string; icon?: string; api_key: string; is_enabled: boolean; channels: ChannelInfo[]; models: ProviderModel[] }
-interface ModelForm { model_id: string; model_name: string; context_length?: number | null; max_output_tokens?: number | null }
 interface DiffItem extends ModelForm { checked: boolean }
-interface DiffRenamed { model_id: string; local_name: string; remote_name: string; checked: boolean }
-interface DiffResult { missing: DiffItem[]; added: DiffItem[]; removed: DiffItem[]; renamed: DiffRenamed[] }
+interface DiffResult { added: DiffItem[]; removed: DiffItem[]; changed: ModelChange[] }
 interface ChannelForm { channel_type: string; base_url: string; models_endpoint?: string; is_enabled: boolean }
 interface FormState { workspace_id: string; api_key: string; is_enabled: boolean; channels: ChannelForm[]; modelsByChannel: Record<string, ModelForm[]> }
 
@@ -434,7 +445,7 @@ const showSync = ref(false)
 const showCloseConfirm = ref(false)
 const showApiKey = ref(false)
 const initialSnapshot = ref('')
-const diffResult = ref<DiffResult>({ added: [], removed: [], renamed: [], missing: [] })
+const diffResult = ref<DiffResult>({ added: [], removed: [], changed: [] })
 const showChanges = ref(false)
 const changesProvider = ref<ProviderSummary | null>(null)
 const changesData = ref<ChannelChange[]>([])
@@ -495,7 +506,7 @@ async function refreshSubscription(providerId: string, reloadModels = false) {
       baseline.models = flattenModels(form.value)
       initialSnapshot.value = JSON.stringify(baseline)
       showSync.value = false
-      diffResult.value = { added: [], removed: [], renamed: [], missing: [] }
+      diffResult.value = { added: [], removed: [], changed: [] }
     }
   }
   await loadProviders()
@@ -871,7 +882,7 @@ async function openConfig(summary: ProviderSummary) {
   selectedChannel.value = p.channels[0]?.channel_type || ''
   loginNotice.value = ''
   showApiKey.value = false
-  diffResult.value = { added: [], removed: [], renamed: [], missing: [] }
+  diffResult.value = { added: [], removed: [], changed: [] }
   initialSnapshot.value = snapshotForm(form.value)
   showConfig.value = true
 }
@@ -891,8 +902,7 @@ async function fetchModels() {
       if (selectedChannel.value !== channel) return
       const remote = (data.models || []).map(modelForm)
       diffResult.value = computeDiff(visibleModels.value, remote)
-      const total = diffResult.value.missing.length + diffResult.value.added.length + diffResult.value.removed.length + diffResult.value.renamed.length
-      if (total === 0) {
+      if (Object.values(diffResult.value).every(group => group.length === 0)) {
         message.info('模型列表已是最新')
       } else {
         showSync.value = true
@@ -946,10 +956,9 @@ function computeDiff(local: ModelForm[], remote: ModelForm[]): DiffResult {
     if (!remoteMap.has(k)) remoteMap.set(k, m)
   }
 
-  const missing: DiffItem[] = []
+  const changed: ModelChange[] = []
   const added: DiffItem[] = []
   const removed: DiffItem[] = []
-  const renamed: DiffRenamed[] = []
 
   for (const r of remoteMap.values()) {
     const k = normId(r.model_id)
@@ -958,14 +967,7 @@ function computeDiff(local: ModelForm[], remote: ModelForm[]): DiffResult {
       added.push({ ...r, checked: true })
       continue
     }
-    const context_length = l.context_length == null ? r.context_length : null
-    const max_output_tokens = l.max_output_tokens == null ? r.max_output_tokens : null
-    if (!props.systemOne && (context_length || max_output_tokens)) {
-      missing.push({ ...r, context_length, max_output_tokens, checked: false })
-    }
-    if (norm(l) !== r.model_name) {
-      renamed.push({ model_id: r.model_id, local_name: norm(l), remote_name: r.model_name, checked: false })
-    }
+    changed.push(...modelChanges(l, r, props.systemOne))
   }
 
   for (const l of localMap.values()) {
@@ -975,41 +977,22 @@ function computeDiff(local: ModelForm[], remote: ModelForm[]): DiffResult {
     }
   }
 
-  return { added, removed, renamed, missing }
+  return { added, removed, changed }
 }
 
 function applyDiff() {
   const local = visibleModels.value
   const removedKeys = new Set(diffResult.value.removed.filter(r => r.checked).map(r => normId(r.model_id)))
-  const fills = new Map(diffResult.value.missing.filter(m => m.checked).map(m => [normId(m.model_id), m]))
-  const renamedMap = new Map(diffResult.value.renamed.map(r => [normId(r.model_id), r]))
-  const result: ModelForm[] = []
-
-  let removedCount = 0
-  let renamedCount = 0
-  for (const l of local) {
-    const k = normId(l.model_id)
-    if (!k) {
-      result.push(l)
-      continue
-    }
-    if (removedKeys.has(k)) {
-      removedCount++
-      continue
-    }
-    const fill = fills.get(k)
-    if (fill) {
-      l.context_length ??= fill.context_length
-      l.max_output_tokens ??= fill.max_output_tokens
-    }
-    const renamed = renamedMap.get(k)
-    if (renamed && renamed.checked) {
-      result.push({ ...l, model_name: renamed.remote_name })
-      renamedCount++
-    } else {
-      result.push(l)
-    }
+  const selected = diffResult.value.changed.filter(item => item.checked)
+  const patches = new Map<string, Partial<ModelForm>>()
+  for (const item of selected) {
+    const patch = patches.get(item.model_id) ?? {}
+    Object.assign(patch, { [item.field]: item.after })
+    patches.set(item.model_id, patch)
   }
+  const result = local.filter(m => !removedKeys.has(normId(m.model_id)))
+    .map(m => ({ ...m, ...patches.get(m.model_id) }))
+  const removedCount = local.length - result.length
 
   let addedCount = 0
   for (const added of diffResult.value.added) {
@@ -1021,7 +1004,7 @@ function applyDiff() {
 
   form.value.modelsByChannel[selectedChannel.value] = result
   showSync.value = false
-  message.success(`已应用 ${addedCount + removedCount + renamedCount + fills.size} 项变更`)
+  message.success(`已应用 ${addedCount + removedCount + selected.length} 项变更`)
 }
 
 function allChecked(arr: { checked: boolean }[]): boolean { return arr.length > 0 && arr.every(m => m.checked) }
@@ -1268,7 +1251,29 @@ onMounted(() => {
 .diff-group-label { display: flex; align-items: center; gap: 6px; font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 600; margin-bottom: 8px; }
 .diff-group-label.added { color: var(--mb-success-d); }
 .diff-group-label.removed { color: var(--mb-error); }
-.diff-group-label.renamed { color: var(--mb-warning); }
+.diff-group-label.changed { color: var(--mb-warning); }
+.model-change { overflow-wrap: anywhere; }
+.added-models {
+  --columns: 16px minmax(0, 1fr);
+  border: 1px solid var(--mb-divider);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.added-models.with-capacity { --columns: 16px minmax(0, 1fr) clamp(68px, 15vw, 104px) clamp(64px, 14vw, 96px); }
+.added-models > .diff-row, .added-models > .diff-group-label {
+  display: grid;
+  grid-template-columns: var(--columns);
+  gap: clamp(4px, 1.5vw, 12px);
+  padding: 9px clamp(6px, 2vw, 14px);
+  margin: 0;
+}
+.added-models .diff-group-label { background: var(--mb-surface-inset); }
+.added-models .diff-row { border-top: 1px solid var(--mb-divider); }
+.added-models .diff-row:hover { background: var(--mb-surface-inset); }
+.added-id { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.capacity { text-align: right; font-variant-numeric: tabular-nums; }
+.diff-group-label .capacity, .capacity.unknown { color: var(--mb-text-2); font-size: 12px; }
+.capacity.unknown { color: var(--mb-text-3); }
 .diff-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 13px; }
 
 .card-quota {
